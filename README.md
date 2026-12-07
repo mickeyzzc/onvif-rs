@@ -5,7 +5,7 @@
 [![CI](https://github.com/mickeyzzc/onvif-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/mickeyzzc/onvif-rs/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Language: Rust](https://img.shields.io/badge/language-Rust-dea584.svg)
-![Tests](https://img.shields.io/badge/tests-672%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-691%20passing-brightgreen.svg)
 
 ONVIF **Device (server)** library for Rust — expose a camera or media source to ONVIF consumers (NVRs, video management systems) over SOAP + WS-Discovery.
 
@@ -35,8 +35,8 @@ Extracted from the production implementation in [mibee-eye-raspi-rs](https://git
 
 ```toml
 [dependencies]
-onvif-device-rs = "0.12"
-# git alternative: onvif-device-rs = { git = "https://github.com/mickeyzzc/onvif-rs.git", tag = "v0.12.1" }
+onvif-device-rs = "0.13"
+# git alternative: onvif-device-rs = { git = "https://github.com/mickeyzzc/onvif-rs.git", tag = "v0.13.0" }
 ```
 
 ```rust,no_run
@@ -180,11 +180,11 @@ Consumers like the MiBee NVR match SOAP responses by local element names on the 
 
 ## Development
 
-This project follows strict **TDD** — see [CONTRIBUTING.md](CONTRIBUTING.md). CI enforces `rustfmt`, `clippy -D warnings`, and the full test suite (157 tests incl. golden response strings); `main` is protected (PR-only merges, CI required).
+This project follows strict **TDD** — see [CONTRIBUTING.md](CONTRIBUTING.md). CI enforces `rustfmt`, `clippy -D warnings`, and the full test suite (691 tests incl. golden response strings); `main` is protected (PR-only merges, CI required).
 
 ## Status
 
-v0.3.0 — seams (`ImagingParams`, `DeviceConfig`, media registration) are settling but not frozen. Production-tested daily at [Mi-Bee Studio](https://github.com/Mi-Bee-Studio) against the MiBee NVR.
+v0.13.0 — seams (`ImagingParams`, `DeviceConfig`, media registration) are settling but not frozen. Production-tested daily at [Mi-Bee Studio](https://github.com/Mi-Bee-Studio) against the MiBee NVR.
 
 ## License
 
