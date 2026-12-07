@@ -105,3 +105,39 @@ fn strip_comments(src: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// The READMEs must name the version the crate actually is: the
+/// dependency snippet (major.minor) and the Status line (full version).
+/// A release that forgets them ships stale install instructions.
+#[test]
+fn readmes_name_the_current_version() {
+    let version = env!("CARGO_PKG_VERSION");
+    let major_minor = version
+        .rsplit_once('.')
+        .map(|(m, _)| m)
+        .expect("x.y version");
+    for readme in ["README.md", "README.zh-CN.md"] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(readme);
+        let content = fs::read_to_string(&path).expect("read readme");
+        assert!(
+            content.contains(&format!("onvif-device-rs = \"{major_minor}\"")),
+            "{readme}: dependency snippet must say {major_minor}"
+        );
+        let heading = if readme.contains("zh-CN") {
+            "## 状态"
+        } else {
+            "## Status"
+        };
+        let status = content
+            .split(heading)
+            .nth(1)
+            .and_then(|s| s.lines().find(|l| l.trim().starts_with('v')))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        assert!(
+            status.starts_with(&format!("v{version}")),
+            "{readme}: Status line must start with v{version}, got {status:?}"
+        );
+    }
+}

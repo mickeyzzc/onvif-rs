@@ -5,7 +5,7 @@
 [![CI](https://github.com/mickeyzzc/onvif-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/mickeyzzc/onvif-rs/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Language: Rust](https://img.shields.io/badge/language-Rust-dea584.svg)
-![Tests](https://img.shields.io/badge/tests-672%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-691%20passing-brightgreen.svg)
 
 **ONVIF 设备端（服务端）Rust 库** —— 通过 SOAP + WS-Discovery 把摄像头或媒体源暴露给 ONVIF 消费方（NVR、视频管理平台）。
 
@@ -35,8 +35,8 @@
 
 ```toml
 [dependencies]
-onvif-device-rs = "0.12"
-# git 替代方式: onvif-device-rs = { git = "https://github.com/mickeyzzc/onvif-rs.git", tag = "v0.12.1" }
+onvif-device-rs = "0.13"
+# git 替代方式: onvif-device-rs = { git = "https://github.com/mickeyzzc/onvif-rs.git", tag = "v0.13.0" }
 ```
 
 ```rust,no_run
@@ -177,11 +177,11 @@ MiBee NVR 这类消费方按本地元素名在原始字节流上匹配 SOAP 响�
 
 ## 开发
 
-本项目严格执行 **TDD**，见 [CONTRIBUTING.md](CONTRIBUTING.md)。CI 强制 `rustfmt`、`clippy -D warnings` 与全量测试（672 个，含 golden 响应串）；`main` 分支受保护（仅 PR 合入，CI 必过）。
+本项目严格执行 **TDD**，见 [CONTRIBUTING.md](CONTRIBUTING.md)。CI 强制 `rustfmt`、`clippy -D warnings` 与全量测试（691 个，含 golden 响应串）；`main` 分支受保护（仅 PR 合入，CI 必过）。
 
 ## 状态
 
-v0.3.0 —— 接缝（`ImagingParams`、`DeviceConfig`、media 注册）趋于稳定但尚未冻结。在 [Mi-Bee Studio](https://github.com/Mi-Bee-Studio) 每日对 MiBee NVR 生产验证。
+v0.13.0 —— 接缝（`ImagingParams`、`DeviceConfig`、media 注册）趋于稳定但尚未冻结。在 [Mi-Bee Studio](https://github.com/Mi-Bee-Studio) 每日对 MiBee NVR 生产验证。
 
 ## 许可
 
