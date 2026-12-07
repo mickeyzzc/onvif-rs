@@ -1,0 +1,33 @@
+{
+  "id": "client/device/get-device-information/normal",
+  "kind": "client",
+  "profile": "S",
+  "service": "device",
+  "action": "GetDeviceInformation",
+  "device_fixture": "generic",
+  "response": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <tds:GetDeviceInformationResponse xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\">",
+    "      <tds:Manufacturer>Acme</tds:Manufacturer>",
+    "      <tds:Model>Cam-1</tds:Model>",
+    "      <tds:FirmwareVersion>1.2.3</tds:FirmwareVersion>",
+    "      <tds:SerialNumber>SN-0001</tds:SerialNumber>",
+    "      <tds:HardwareId>HW-1</tds:HardwareId>",
+    "    </tds:GetDeviceInformationResponse>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "ok": true,
+    "fields": {
+      "device.manufacturer": "Acme",
+      "device.model": "Cam-1",
+      "device.firmware_version": "1.2.3",
+      "device.serial_number": "SN-0001",
+      "device.hardware_id": "HW-1"
+    }
+  },
+  "normalize": []
+}

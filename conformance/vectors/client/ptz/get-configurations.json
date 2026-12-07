@@ -1,0 +1,30 @@
+{
+  "id": "client/ptz/get-configurations/normal",
+  "kind": "client",
+  "profile": "S",
+  "service": "ptz",
+  "action": "GetConfigurations",
+  "device_fixture": "generic",
+  "response": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <tptz:GetConfigurationsResponse xmlns:tptz=\"http://www.onvif.org/ver20/ptz/wsdl\" xmlns:tt=\"http://www.onvif.org/ver10/schema\">",
+    "      <tptz:PTZConfiguration token=\"PTZ_1\">",
+    "        <tt:Name>ptz-main</tt:Name>",
+    "        <tt:NodeToken>PTZNode_1</tt:NodeToken>",
+    "        <tt:DefaultContinuousPanTiltVelocitySpace>urn:onvif:ptz:continuous:pan-tilt</tt:DefaultContinuousPanTiltVelocitySpace>",
+    "      </tptz:PTZConfiguration>",
+    "    </tptz:GetConfigurationsResponse>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "ok": true,
+    "fields": {
+      "ptz.configurations[0].token": "PTZ_1",
+      "ptz.configurations[0].node_token": "PTZNode_1"
+    }
+  },
+  "normalize": []
+}

@@ -1,0 +1,30 @@
+{
+  "id": "server/device/get-scopes/authorized",
+  "kind": "server",
+  "profile": "S",
+  "service": "device",
+  "action": "GetScopes",
+  "preconditions": { "auth": "required" },
+  "http": {
+    "method": "POST",
+    "path": "/onvif/device_service",
+    "headers": { "Content-Type": "application/soap+xml; charset=utf-8" }
+  },
+  "request": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <tds:GetScopes xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\"/>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "http_status": 200,
+    "soap_action": "GetScopesResponse",
+    "assertions": [
+      { "xpath": "//tds:Scopes/tt:ScopeDef", "op": "present" },
+      { "xpath": "//tds:Scopes/tt:ScopeItem", "op": "present" }
+    ]
+  },
+  "normalize": []
+}

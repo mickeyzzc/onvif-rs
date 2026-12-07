@@ -1,0 +1,29 @@
+{
+  "id": "server/device/get-network-interfaces/authorized",
+  "kind": "server",
+  "profile": "S",
+  "service": "device",
+  "action": "GetNetworkInterfaces",
+  "preconditions": { "auth": "required" },
+  "http": {
+    "method": "POST",
+    "path": "/onvif/device_service",
+    "headers": { "Content-Type": "application/soap+xml; charset=utf-8" }
+  },
+  "request": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <tds:GetNetworkInterfaces xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\"/>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "http_status": 200,
+    "soap_action": "GetNetworkInterfacesResponse",
+    "assertions": [
+      { "xpath": "//tds:NetworkInterfaces", "op": "present" }
+    ]
+  },
+  "normalize": []
+}

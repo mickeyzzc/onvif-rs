@@ -1,0 +1,29 @@
+{
+  "id": "server/ptz/get-configurations/authorized",
+  "kind": "server",
+  "profile": "S",
+  "service": "ptz",
+  "action": "GetConfigurations",
+  "preconditions": { "auth": "required" },
+  "http": {
+    "method": "POST",
+    "path": "/onvif/ptz_service",
+    "headers": { "Content-Type": "application/soap+xml; charset=utf-8" }
+  },
+  "request": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <tptz:GetConfigurations xmlns:tptz=\"http://www.onvif.org/ver20/ptz/wsdl\"/>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "http_status": 200,
+    "soap_action": "GetConfigurationsResponse",
+    "assertions": [
+      { "xpath": "//tptz:PTZConfiguration/@token", "op": "present" }
+    ]
+  },
+  "normalize": []
+}

@@ -1,0 +1,31 @@
+{
+  "id": "server/media/get-snapshot-uri/authorized",
+  "kind": "server",
+  "profile": "S",
+  "service": "media",
+  "action": "GetSnapshotUri",
+  "preconditions": { "auth": "required" },
+  "http": {
+    "method": "POST",
+    "path": "/onvif/media_service",
+    "headers": { "Content-Type": "application/soap+xml; charset=utf-8" }
+  },
+  "request": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <trt:GetSnapshotUri xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\">",
+    "      <trt:ProfileToken>{{primary_profile_token}}</trt:ProfileToken>",
+    "    </trt:GetSnapshotUri>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "http_status": 200,
+    "soap_action": "GetSnapshotUriResponse",
+    "assertions": [
+      { "xpath": "//trt:MediaUri/tt:Uri", "op": "present" }
+    ]
+  },
+  "normalize": []
+}

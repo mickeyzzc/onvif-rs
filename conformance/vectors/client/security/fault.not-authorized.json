@@ -1,0 +1,24 @@
+{
+  "id": "client/security/fault/not-authorized",
+  "kind": "client",
+  "profile": "S",
+  "service": "security",
+  "action": "GetDeviceInformation",
+  "device_fixture": "generic",
+  "response": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <s:Fault>",
+    "      <s:Code><s:Value>s:Sender</s:Value><s:Subcode><s:Value>ter:NotAuthorized</s:Value></s:Subcode></s:Code>",
+    "      <s:Reason><s:Text xml:lang=\"en\">Sender not Authorized</s:Text></s:Reason>",
+    "    </s:Fault>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "ok": false,
+    "error": "NotAuthorized"
+  },
+  "normalize": []
+}

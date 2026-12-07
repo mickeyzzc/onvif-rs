@@ -1,0 +1,31 @@
+{
+  "id": "server/device/get-system-date-and-time/anonymous",
+  "kind": "server",
+  "profile": "S",
+  "service": "device",
+  "action": "GetSystemDateAndTime",
+  "preconditions": { "auth": "none" },
+  "http": {
+    "method": "POST",
+    "path": "/onvif/device_service",
+    "headers": { "Content-Type": "application/soap+xml; charset=utf-8" }
+  },
+  "request": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <tds:GetSystemDateAndTime xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\"/>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "http_status": 200,
+    "soap_action": "GetSystemDateAndTimeResponse",
+    "assertions": [
+      { "xpath": "//tds:SystemDateAndTime/tt:DateTimeType", "op": "present" },
+      { "xpath": "//tds:SystemDateAndTime/tt:UTCDateTime/tt:Time", "op": "present" },
+      { "xpath": "//tds:SystemDateAndTime/tt:UTCDateTime/tt:Date", "op": "present" }
+    ]
+  },
+  "normalize": ["utc-time"]
+}

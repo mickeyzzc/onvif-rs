@@ -1,0 +1,27 @@
+{
+  "id": "client/media/get-stream-uri/soap11-prefixes",
+  "kind": "client",
+  "profile": "S",
+  "service": "media",
+  "action": "GetStreamUri",
+  "device_fixture": "quirk-soap11",
+  "response": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\">",
+    "  <soapenv:Body>",
+    "    <GetStreamUriResponse xmlns=\"http://www.onvif.org/ver10/media/wsdl\">",
+    "      <MediaUri xmlns=\"http://www.onvif.org/ver10/schema\">",
+    "        <Uri>rtsp://192.0.2.101:554/11/media/video</Uri>",
+    "        <InvalidAfterConnect>false</InvalidAfterConnect>",
+    "        <InvalidAfterReboot>false</InvalidAfterReboot>",
+    "      </MediaUri>",
+    "    </GetStreamUriResponse>",
+    "  </soapenv:Body>",
+    "</soapenv:Envelope>"
+  ],
+  "expect": {
+    "ok": true,
+    "fields": { "media.stream_uri": "rtsp://192.0.2.101:554/11/media/video" }
+  },
+  "normalize": []
+}

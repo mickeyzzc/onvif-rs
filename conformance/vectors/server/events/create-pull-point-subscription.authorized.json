@@ -1,0 +1,31 @@
+{
+  "id": "server/events/create-pull-point-subscription/authorized",
+  "kind": "server",
+  "profile": "S",
+  "service": "events",
+  "action": "CreatePullPointSubscription",
+  "preconditions": { "auth": "required" },
+  "http": {
+    "method": "POST",
+    "path": "/onvif/events_service",
+    "headers": { "Content-Type": "application/soap+xml; charset=utf-8" }
+  },
+  "request": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <tev:CreatePullPointSubscription xmlns:tev=\"http://www.onvif.org/ver10/events/wsdl\">",
+    "      <tev:InitialTerminationTime>PT60S</tev:InitialTerminationTime>",
+    "    </tev:CreatePullPointSubscription>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "http_status": 200,
+    "soap_action": "CreatePullPointSubscriptionResponse",
+    "assertions": [
+      { "xpath": "//tev:SubscriptionReference/wsa:Address", "op": "present" }
+    ]
+  },
+  "normalize": ["session-id", "utc-time"]
+}

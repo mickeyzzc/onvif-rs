@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "note": "Supported client x server combinations for the cross matrix (P2). Vectors are selected by directory glob.",
+  "pairs": [
+    { "client": "onvif-go", "server": "onvif-rs", "vectors": ["server/**", "client/**"] },
+    { "client": "onvif-rs", "server": "onvif-go", "vectors": ["server/**", "client/**"] },
+    { "client": "onvif-go", "server": "onvif-c", "vectors": ["server/device/**", "server/media/**"] }
+  ]
+}
