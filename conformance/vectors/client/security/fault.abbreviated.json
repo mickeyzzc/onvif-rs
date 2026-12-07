@@ -1,0 +1,24 @@
+{
+  "id": "client/security/fault/abbreviated",
+  "kind": "client",
+  "profile": "S",
+  "service": "security",
+  "action": "GetDeviceInformation",
+  "device_fixture": "quirk-abbreviated-fault",
+  "response": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <s:Fault>",
+    "      <s:Value>ter:NotAuthorized</s:Value>",
+    "      <s:Text xml:lang=\"en\">Sender not Authorized</s:Text>",
+    "    </s:Fault>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "ok": false,
+    "error": "NotAuthorized"
+  },
+  "normalize": []
+}

@@ -1,0 +1,35 @@
+{
+  "id": "client/media2/get-profiles/tr2-shape",
+  "kind": "client",
+  "profile": "T",
+  "service": "media2",
+  "action": "GetProfiles",
+  "device_fixture": "generic-media2",
+  "response": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <tr2:GetProfilesResponse xmlns:tr2=\"http://www.onvif.org/ver20/media/wsdl\" xmlns:tt=\"http://www.onvif.org/ver10/schema\">",
+    "      <tr2:Profiles token=\"Profile_1\">",
+    "        <tt:Name>main</tt:Name>",
+    "        <tt:Configurations>",
+    "          <tt:VideoEncoder token=\"VEC_1\">",
+    "            <tt:Encoding>H265</tt:Encoding>",
+    "            <tt:Resolution><tt:Width>2560</tt:Width><tt:Height>1440</tt:Height></tt:Resolution>",
+    "          </tt:VideoEncoder>",
+    "        </tt:Configurations>",
+    "      </tr2:Profiles>",
+    "    </tr2:GetProfilesResponse>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "ok": true,
+    "fields": {
+      "media2.profiles[0].token": "Profile_1",
+      "media2.profiles[0].encoding": "H265",
+      "media2.profiles[0].width": "2560"
+    }
+  },
+  "normalize": []
+}

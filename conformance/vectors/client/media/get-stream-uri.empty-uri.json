@@ -1,0 +1,26 @@
+{
+  "id": "client/media/get-stream-uri/empty-uri",
+  "kind": "client",
+  "profile": "S",
+  "service": "media",
+  "action": "GetStreamUri",
+  "device_fixture": "quirk-empty-uri",
+  "response": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <trt:GetStreamUriResponse xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" xmlns:tt=\"http://www.onvif.org/ver10/schema\">",
+    "      <trt:MediaUri>",
+    "        <tt:Uri></tt:Uri>",
+    "        <tt:InvalidAfterConnect>false</tt:InvalidAfterConnect>",
+    "      </trt:MediaUri>",
+    "    </trt:GetStreamUriResponse>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "ok": true,
+    "fields": { "media.stream_uri": "" }
+  },
+  "normalize": []
+}

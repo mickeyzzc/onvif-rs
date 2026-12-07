@@ -1,0 +1,34 @@
+{
+  "id": "client/device/get-system-date-and-time/normal",
+  "kind": "client",
+  "profile": "S",
+  "service": "device",
+  "action": "GetSystemDateAndTime",
+  "device_fixture": "generic",
+  "response": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <tds:GetSystemDateAndTimeResponse xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\" xmlns:tt=\"http://www.onvif.org/ver10/schema\">",
+    "      <tds:SystemDateAndTime>",
+    "        <tt:DateTimeType>Manual</tt:DateTimeType>",
+    "        <tt:DaylightSavings>false</tt:DaylightSavings>",
+    "        <tt:UTCDateTime>",
+    "          <tt:Time><tt:Hour>1</tt:Hour><tt:Minute>2</tt:Minute><tt:Second>3</tt:Second></tt:Time>",
+    "          <tt:Date><tt:Year>2026</tt:Year><tt:Month>12</tt:Month><tt:Day>7</tt:Day></tt:Date>",
+    "        </tt:UTCDateTime>",
+    "      </tds:SystemDateAndTime>",
+    "    </tds:GetSystemDateAndTimeResponse>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "ok": true,
+    "fields": {
+      "device.date_time_type": "Manual",
+      "device.utc_year": "2026",
+      "device.utc_hour": "1"
+    }
+  },
+  "normalize": ["utc-time"]
+}

@@ -1,0 +1,33 @@
+{
+  "id": "server/device/get-device-information/authorized",
+  "kind": "server",
+  "profile": "S",
+  "service": "device",
+  "action": "GetDeviceInformation",
+  "preconditions": { "auth": "required" },
+  "http": {
+    "method": "POST",
+    "path": "/onvif/device_service",
+    "headers": { "Content-Type": "application/soap+xml; charset=utf-8" }
+  },
+  "request": [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">",
+    "  <s:Body>",
+    "    <tds:GetDeviceInformation xmlns:tds=\"http://www.onvif.org/ver10/device/wsdl\"/>",
+    "  </s:Body>",
+    "</s:Envelope>"
+  ],
+  "expect": {
+    "http_status": 200,
+    "soap_action": "GetDeviceInformationResponse",
+    "assertions": [
+      { "xpath": "//tds:GetDeviceInformationResponse/tds:Manufacturer", "op": "present" },
+      { "xpath": "//tds:GetDeviceInformationResponse/tds:Model", "op": "present" },
+      { "xpath": "//tds:GetDeviceInformationResponse/tds:FirmwareVersion", "op": "present" },
+      { "xpath": "//tds:GetDeviceInformationResponse/tds:SerialNumber", "op": "present" },
+      { "xpath": "//tds:GetDeviceInformationResponse/tds:HardwareId", "op": "present" }
+    ]
+  },
+  "normalize": []
+}
