@@ -558,8 +558,8 @@ async fn set_video_encoder_configuration_shared_store() {
         true,
     )
     .await;
-    assert!(body.contains("<Width>1280</Width>"), "{body}");
-    assert!(body.contains("<BitrateLimit>1000000</BitrateLimit>"));
+    assert!(body.contains("<tt:Width>1280</tt:Width>"), "{body}");
+    assert!(body.contains("<tt:BitrateLimit>1000000</tt:BitrateLimit>"));
 
     // JPEG is a valid ONVIF token this device cannot honor — fault.
     let jpeg = "<SetVideoEncoderConfiguration xmlns=\"http://www.onvif.org/ver20/media/wsdl\">\
@@ -723,7 +723,7 @@ async fn media2_path_404_when_disabled() {
     .await;
     assert_eq!(status, 200);
     assert!(body.contains("GetProfilesResponse"));
-    assert!(body.contains("<Profiles "));
+    assert!(body.contains("<trt:Profiles "));
     assert!(!body.contains("tr2:"));
 
     handle.shutdown().await.expect("shutdown");
@@ -770,7 +770,7 @@ async fn unknown_action_on_media2_path_faults() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains("<Capabilities"), "{body}");
+    assert!(body.contains("<trt:Capabilities"), "{body}");
     assert!(!body.contains("tr2:"), "{body}");
 
     handle.shutdown().await.expect("shutdown");

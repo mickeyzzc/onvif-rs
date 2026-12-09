@@ -224,12 +224,26 @@ impl OnvifMediaConfig {
 // XML building helper
 // ---------------------------------------------------------------------------
 
+const TRT_NS: &str = "http://www.onvif.org/ver10/media/wsdl";
+const TT_NS: &str = "http://www.onvif.org/ver10/schema";
+
+/// A media response root: declares the namespaces every child uses.
+fn media_response(name: &str) -> BytesStart<'_> {
+    let mut el = BytesStart::new(name);
+    el.push_attribute(("xmlns:trt", TRT_NS));
+    el.push_attribute(("xmlns:tt", TT_NS));
+    el
+}
+
+/// Schema-typed text element (`tt:`). Every name passed here belongs to
+/// the ONVIF schema types, never to a WSDL operation element.
 fn write_text_element(writer: &mut Writer<Vec<u8>>, name: &str, text: &str) {
-    let _ = writer.write_event(Event::Start(BytesStart::new(name)));
+    let name = format!("tt:{name}");
+    let _ = writer.write_event(Event::Start(BytesStart::new(&name)));
     let _ = writer.write_event(Event::Text(BytesText::from_escaped(
         crate::types::xml_escape(text),
     )));
-    let _ = writer.write_event(Event::End(BytesEnd::new(name)));
+    let _ = writer.write_event(Event::End(BytesEnd::new(&name)));
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +268,7 @@ fn write_profile(
     video_source_token: &str,
 ) {
     // <Profiles token="...">
-    let mut profiles = BytesStart::new("Profiles");
+    let mut profiles = BytesStart::new("trt:Profiles");
     profiles.push_attribute(("token", profile.token));
     writer
         .write_event(Event::Start(profiles))
@@ -263,21 +277,21 @@ fn write_profile(
     write_text_element(writer, "Name", profile.name);
 
     // <VideoSourceConfiguration token="...">
-    let mut vs_cfg = BytesStart::new("VideoSourceConfiguration");
+    let mut vs_cfg = BytesStart::new("tt:VideoSourceConfiguration");
     vs_cfg.push_attribute(("token", video_source_token));
     writer.write_event(Event::Start(vs_cfg)).unwrap_or_default();
     write_text_element(writer, "Name", "VideoSourceConfig");
     write_text_element(writer, "SourceToken", video_source_token);
     write_text_element(writer, "UseCount", "1");
     // <Bounds width="W" height="H"/>
-    let mut bounds = BytesStart::new("Bounds");
+    let mut bounds = BytesStart::new("tt:Bounds");
     let w_str = profile.width.to_string();
     let h_str = profile.height.to_string();
     bounds.push_attribute(("width", w_str.as_str()));
     bounds.push_attribute(("height", h_str.as_str()));
     writer.write_event(Event::Empty(bounds)).unwrap_or_default();
     writer
-        .write_event(Event::End(BytesEnd::new("VideoSourceConfiguration")))
+        .write_event(Event::End(BytesEnd::new("tt:VideoSourceConfiguration")))
         .unwrap_or_default();
 
     // <VideoEncoderConfiguration token="..."> — the shared encoder block
@@ -285,7 +299,7 @@ fn write_profile(
     // listings, which use the same helper).
     write_encoder_block(
         writer,
-        "VideoEncoderConfiguration",
+        "tt:VideoEncoderConfiguration",
         &EncoderEntryWire {
             token: profile.encoder_token,
             width: profile.width,
@@ -297,7 +311,7 @@ fn write_profile(
     );
 
     writer
-        .write_event(Event::End(BytesEnd::new("Profiles")))
+        .write_event(Event::End(BytesEnd::new("trt:Profiles")))
         .unwrap_or_default();
 }
 
@@ -321,23 +335,23 @@ fn write_encoder_block(
 
     // <Resolution>
     writer
-        .write_event(Event::Start(BytesStart::new("Resolution")))
+        .write_event(Event::Start(BytesStart::new("tt:Resolution")))
         .unwrap_or_default();
     write_text_element(writer, "Width", &entry.width.to_string());
     write_text_element(writer, "Height", &entry.height.to_string());
     writer
-        .write_event(Event::End(BytesEnd::new("Resolution")))
+        .write_event(Event::End(BytesEnd::new("tt:Resolution")))
         .unwrap_or_default();
 
     // <RateControl>
     writer
-        .write_event(Event::Start(BytesStart::new("RateControl")))
+        .write_event(Event::Start(BytesStart::new("tt:RateControl")))
         .unwrap_or_default();
     write_text_element(writer, "FrameRateLimit", &entry.fps.to_string());
     write_text_element(writer, "BitrateLimit", &entry.bitrate.to_string());
     write_text_element(writer, "EncodingInterval", "1");
     writer
-        .write_event(Event::End(BytesEnd::new("RateControl")))
+        .write_event(Event::End(BytesEnd::new("tt:RateControl")))
         .unwrap_or_default();
 
     writer
@@ -377,7 +391,7 @@ fn build_get_profiles_response(config: &OnvifMediaConfig) -> Result<String, Onvi
 
     // <GetProfilesResponse>
     writer
-        .write_event(Event::Start(BytesStart::new("GetProfilesResponse")))
+        .write_event(Event::Start(media_response("trt:GetProfilesResponse")))
         .unwrap_or_default();
 
     write_profile(
@@ -413,7 +427,7 @@ fn build_get_profiles_response(config: &OnvifMediaConfig) -> Result<String, Onvi
     }
 
     writer
-        .write_event(Event::End(BytesEnd::new("GetProfilesResponse")))
+        .write_event(Event::End(BytesEnd::new("trt:GetProfilesResponse")))
         .unwrap_or_default();
 
     let body = String::from_utf8(writer.into_inner())
@@ -512,22 +526,22 @@ fn build_get_stream_uri_response(
 
     let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
     writer
-        .write_event(Event::Start(BytesStart::new("GetStreamUriResponse")))
+        .write_event(Event::Start(media_response("trt:GetStreamUriResponse")))
         .unwrap_or_default();
 
     writer
-        .write_event(Event::Start(BytesStart::new("MediaUri")))
+        .write_event(Event::Start(BytesStart::new("trt:MediaUri")))
         .unwrap_or_default();
     write_text_element(&mut writer, "Uri", &uri);
     write_text_element(&mut writer, "InvalidAfterConnect", "false");
     write_text_element(&mut writer, "InvalidAfterReboot", "false");
     write_text_element(&mut writer, "Timeout", "PT0S");
     writer
-        .write_event(Event::End(BytesEnd::new("MediaUri")))
+        .write_event(Event::End(BytesEnd::new("trt:MediaUri")))
         .unwrap_or_default();
 
     writer
-        .write_event(Event::End(BytesEnd::new("GetStreamUriResponse")))
+        .write_event(Event::End(BytesEnd::new("trt:GetStreamUriResponse")))
         .unwrap_or_default();
 
     let body = String::from_utf8(writer.into_inner())
@@ -582,22 +596,22 @@ fn build_get_metadata_uri_response(
 
     let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
     writer
-        .write_event(Event::Start(BytesStart::new("GetMetadataUriResponse")))
+        .write_event(Event::Start(media_response("trt:GetMetadataUriResponse")))
         .unwrap_or_default();
 
     writer
-        .write_event(Event::Start(BytesStart::new("MediaUri")))
+        .write_event(Event::Start(BytesStart::new("trt:MediaUri")))
         .unwrap_or_default();
     write_text_element(&mut writer, "Uri", &uri);
     write_text_element(&mut writer, "InvalidAfterConnect", "false");
     write_text_element(&mut writer, "InvalidAfterReboot", "false");
     write_text_element(&mut writer, "Timeout", "PT0S");
     writer
-        .write_event(Event::End(BytesEnd::new("MediaUri")))
+        .write_event(Event::End(BytesEnd::new("trt:MediaUri")))
         .unwrap_or_default();
 
     writer
-        .write_event(Event::End(BytesEnd::new("GetMetadataUriResponse")))
+        .write_event(Event::End(BytesEnd::new("trt:GetMetadataUriResponse")))
         .unwrap_or_default();
 
     let body = String::from_utf8(writer.into_inner())
@@ -622,22 +636,22 @@ fn build_get_snapshot_uri_response(
 
     let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
     writer
-        .write_event(Event::Start(BytesStart::new("GetSnapshotUriResponse")))
+        .write_event(Event::Start(media_response("trt:GetSnapshotUriResponse")))
         .unwrap_or_default();
 
     writer
-        .write_event(Event::Start(BytesStart::new("MediaUri")))
+        .write_event(Event::Start(BytesStart::new("trt:MediaUri")))
         .unwrap_or_default();
     write_text_element(&mut writer, "Uri", &uri);
     write_text_element(&mut writer, "InvalidAfterConnect", "false");
     write_text_element(&mut writer, "InvalidAfterReboot", "true");
     write_text_element(&mut writer, "Timeout", "PT5S");
     writer
-        .write_event(Event::End(BytesEnd::new("MediaUri")))
+        .write_event(Event::End(BytesEnd::new("trt:MediaUri")))
         .unwrap_or_default();
 
     writer
-        .write_event(Event::End(BytesEnd::new("GetSnapshotUriResponse")))
+        .write_event(Event::End(BytesEnd::new("trt:GetSnapshotUriResponse")))
         .unwrap_or_default();
 
     let body = String::from_utf8(writer.into_inner())
@@ -678,22 +692,22 @@ impl OnvifActionHandler for GetVideoSourcesHandler {
 fn build_get_video_sources_response(config: &OnvifMediaConfig) -> Result<String, OnvifError> {
     let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
     writer
-        .write_event(Event::Start(BytesStart::new("GetVideoSourcesResponse")))
+        .write_event(Event::Start(media_response("trt:GetVideoSourcesResponse")))
         .unwrap_or_default();
 
     // <VideoSources token="...">
     {
-        let mut vs = BytesStart::new("VideoSources");
+        let mut vs = BytesStart::new("trt:VideoSources");
         vs.push_attribute(("token", config.video_source_token.as_str()));
         writer.write_event(Event::Start(vs)).unwrap_or_default();
     }
     write_text_element(&mut writer, "Name", &config.video_source_name);
     writer
-        .write_event(Event::End(BytesEnd::new("VideoSources")))
+        .write_event(Event::End(BytesEnd::new("trt:VideoSources")))
         .unwrap_or_default();
 
     writer
-        .write_event(Event::End(BytesEnd::new("GetVideoSourcesResponse")))
+        .write_event(Event::End(BytesEnd::new("trt:GetVideoSourcesResponse")))
         .unwrap_or_default();
 
     let body = String::from_utf8(writer.into_inner())
@@ -761,16 +775,16 @@ impl OnvifActionHandler for GetVideoEncoderConfigurationsHandler {
         let config = read_config(&self.config);
         let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
         writer
-            .write_event(Event::Start(BytesStart::new(
-                "GetVideoEncoderConfigurationsResponse",
+            .write_event(Event::Start(media_response(
+                "trt:GetVideoEncoderConfigurationsResponse",
             )))
             .unwrap_or_default();
         for entry in encoder_entries(&config) {
-            write_encoder_block(&mut writer, "Configurations", &entry);
+            write_encoder_block(&mut writer, "trt:Configurations", &entry);
         }
         writer
             .write_event(Event::End(BytesEnd::new(
-                "GetVideoEncoderConfigurationsResponse",
+                "trt:GetVideoEncoderConfigurationsResponse",
             )))
             .unwrap_or_default();
         let body = String::from_utf8(writer.into_inner())
@@ -809,14 +823,14 @@ impl OnvifActionHandler for GetVideoEncoderConfigurationHandler {
 
         let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
         writer
-            .write_event(Event::Start(BytesStart::new(
-                "GetVideoEncoderConfigurationResponse",
+            .write_event(Event::Start(media_response(
+                "trt:GetVideoEncoderConfigurationResponse",
             )))
             .unwrap_or_default();
-        write_encoder_block(&mut writer, "Configuration", &entry);
+        write_encoder_block(&mut writer, "trt:Configuration", &entry);
         writer
             .write_event(Event::End(BytesEnd::new(
-                "GetVideoEncoderConfigurationResponse",
+                "trt:GetVideoEncoderConfigurationResponse",
             )))
             .unwrap_or_default();
         let body = String::from_utf8(writer.into_inner())
@@ -827,13 +841,14 @@ impl OnvifActionHandler for GetVideoEncoderConfigurationHandler {
 
 /// `<name><Min>min</Min><Max>max</Max></name>` (tt:IntRange).
 fn write_int_range(writer: &mut Writer<Vec<u8>>, name: &str, min: u32, max: u32) {
+    let name = format!("tt:{name}");
     writer
-        .write_event(Event::Start(BytesStart::new(name)))
+        .write_event(Event::Start(BytesStart::new(&name)))
         .unwrap_or_default();
     write_text_element(writer, "Min", &min.to_string());
     write_text_element(writer, "Max", &max.to_string());
     writer
-        .write_event(Event::End(BytesEnd::new(name)))
+        .write_event(Event::End(BytesEnd::new(&name)))
         .unwrap_or_default();
 }
 
@@ -864,22 +879,22 @@ impl OnvifActionHandler for GetVideoEncoderConfigurationOptionsHandler {
         let fps = config.camera_fps.max(1);
         let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
         writer
-            .write_event(Event::Start(BytesStart::new(
-                "GetVideoEncoderConfigurationOptionsResponse",
+            .write_event(Event::Start(media_response(
+                "trt:GetVideoEncoderConfigurationOptionsResponse",
             )))
             .unwrap_or_default();
         writer
-            .write_event(Event::Start(BytesStart::new("Options")))
+            .write_event(Event::Start(BytesStart::new("trt:Options")))
             .unwrap_or_default();
 
         write_int_range(&mut writer, "QualityRange", 1, 10);
 
         if config.encoding == VideoEncoding::H264 {
             writer
-                .write_event(Event::Start(BytesStart::new("H264")))
+                .write_event(Event::Start(BytesStart::new("tt:H264")))
                 .unwrap_or_default();
             for entry in encoder_entries(&config) {
-                let mut res = BytesStart::new("ResolutionsAvailable");
+                let mut res = BytesStart::new("tt:ResolutionsAvailable");
                 let w = entry.width.to_string();
                 let h = entry.height.to_string();
                 res.push_attribute(("Width", w.as_str()));
@@ -893,16 +908,16 @@ impl OnvifActionHandler for GetVideoEncoderConfigurationOptionsHandler {
                 write_text_element(&mut writer, "H264ProfilesSupported", profile);
             }
             writer
-                .write_event(Event::End(BytesEnd::new("H264")))
+                .write_event(Event::End(BytesEnd::new("tt:H264")))
                 .unwrap_or_default();
         }
 
         writer
-            .write_event(Event::End(BytesEnd::new("Options")))
+            .write_event(Event::End(BytesEnd::new("trt:Options")))
             .unwrap_or_default();
         writer
             .write_event(Event::End(BytesEnd::new(
-                "GetVideoEncoderConfigurationOptionsResponse",
+                "trt:GetVideoEncoderConfigurationOptionsResponse",
             )))
             .unwrap_or_default();
         let body = String::from_utf8(writer.into_inner())
@@ -1140,8 +1155,8 @@ impl OnvifActionHandler for SetVideoEncoderConfigurationHandler {
 
         let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
         writer
-            .write_event(Event::Empty(BytesStart::new(
-                "SetVideoEncoderConfigurationResponse",
+            .write_event(Event::Empty(media_response(
+                "trt:SetVideoEncoderConfigurationResponse",
             )))
             .unwrap_or_default();
         let body = String::from_utf8(writer.into_inner())
@@ -1161,14 +1176,14 @@ impl OnvifActionHandler for GetGuaranteedNumberOfVideoEncoderInstancesHandler {
     async fn handle(&self, _body: &str, _request_info: &RequestInfo) -> Result<String, OnvifError> {
         let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
         writer
-            .write_event(Event::Start(BytesStart::new(
-                "GetGuaranteedNumberOfVideoEncoderInstancesResponse",
+            .write_event(Event::Start(media_response(
+                "trt:GetGuaranteedNumberOfVideoEncoderInstancesResponse",
             )))
             .unwrap_or_default();
         write_text_element(&mut writer, "TotalNumber", "1");
         writer
             .write_event(Event::End(BytesEnd::new(
-                "GetGuaranteedNumberOfVideoEncoderInstancesResponse",
+                "trt:GetGuaranteedNumberOfVideoEncoderInstancesResponse",
             )))
             .unwrap_or_default();
         let body = String::from_utf8(writer.into_inner())
@@ -1201,8 +1216,8 @@ impl OnvifActionHandler for SetSynchronizationPointHandler {
         }
         let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
         writer
-            .write_event(Event::Empty(BytesStart::new(
-                "SetSynchronizationPointResponse",
+            .write_event(Event::Empty(media_response(
+                "trt:SetSynchronizationPointResponse",
             )))
             .unwrap_or_default();
         let body = String::from_utf8(writer.into_inner())
@@ -1225,7 +1240,7 @@ impl OnvifActionHandler for EmptyMediaSetHandler {
         let root = format!("{}Response", self.action);
         let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
         writer
-            .write_event(Event::Empty(BytesStart::new(root.as_str())))
+            .write_event(Event::Empty(media_response(&format!("trt:{root}"))))
             .unwrap_or_default();
         let body = String::from_utf8(writer.into_inner())
             .map_err(|e| OnvifError::Internal(format!("non-UTF-8 output from XML writer: {e}")))?;
@@ -1260,12 +1275,12 @@ impl OnvifActionHandler for GetMediaServiceCapabilitiesHandler {
 
         let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
         writer
-            .write_event(Event::Start(BytesStart::new(
-                "GetServiceCapabilitiesResponse",
+            .write_event(Event::Start(media_response(
+                "trt:GetServiceCapabilitiesResponse",
             )))
             .unwrap_or_default();
 
-        let mut caps = BytesStart::new("Capabilities");
+        let mut caps = BytesStart::new("trt:Capabilities");
         caps.push_attribute(("SnapshotUri", if snapshot_uri { "true" } else { "false" }));
         caps.push_attribute(("Rotation", "false"));
         caps.push_attribute(("VideoSourceMode", "false"));
@@ -1274,13 +1289,13 @@ impl OnvifActionHandler for GetMediaServiceCapabilitiesHandler {
         caps.push_attribute(("EXICompression", "false"));
         writer.write_event(Event::Start(caps)).unwrap_or_default();
 
-        let mut profile_caps = BytesStart::new("ProfileCapabilities");
+        let mut profile_caps = BytesStart::new("tt:ProfileCapabilities");
         profile_caps.push_attribute(("MaximumNumberOfProfiles", max_profiles.as_str()));
         writer
             .write_event(Event::Empty(profile_caps))
             .unwrap_or_default();
 
-        let mut streaming = BytesStart::new("StreamingCapabilities");
+        let mut streaming = BytesStart::new("tt:StreamingCapabilities");
         streaming.push_attribute(("RTPMulticast", "false"));
         streaming.push_attribute(("RTP_TCP", "true"));
         streaming.push_attribute(("RTP_RTSP_TCP", "true"));
@@ -1291,10 +1306,12 @@ impl OnvifActionHandler for GetMediaServiceCapabilitiesHandler {
             .unwrap_or_default();
 
         writer
-            .write_event(Event::End(BytesEnd::new("Capabilities")))
+            .write_event(Event::End(BytesEnd::new("trt:Capabilities")))
             .unwrap_or_default();
         writer
-            .write_event(Event::End(BytesEnd::new("GetServiceCapabilitiesResponse")))
+            .write_event(Event::End(BytesEnd::new(
+                "trt:GetServiceCapabilitiesResponse",
+            )))
             .unwrap_or_default();
         let body = String::from_utf8(writer.into_inner())
             .map_err(|e| OnvifError::Internal(format!("non-UTF-8 output from XML writer: {e}")))?;
@@ -1571,18 +1588,18 @@ mod tests {
 
         // Resolution elements
         assert!(
-            result.contains("<Width>1920</Width>"),
+            result.contains("<tt:Width>1920</tt:Width>"),
             "should have Width element"
         );
         assert!(
-            result.contains("<Height>1080</Height>"),
+            result.contains("<tt:Height>1080</tt:Height>"),
             "should have Height element"
         );
 
         // Rate control
-        assert!(result.contains("<FrameRateLimit>30</FrameRateLimit>"));
-        assert!(result.contains("<BitrateLimit>4000000</BitrateLimit>"));
-        assert!(result.contains("<EncodingInterval>1</EncodingInterval>"));
+        assert!(result.contains("<tt:FrameRateLimit>30</tt:FrameRateLimit>"));
+        assert!(result.contains("<tt:BitrateLimit>4000000</tt:BitrateLimit>"));
+        assert!(result.contains("<tt:EncodingInterval>1</tt:EncodingInterval>"));
     }
 
     // ------------------------------------------------------------------
@@ -1636,7 +1653,7 @@ mod tests {
             "default metadata path must be advertised, got: {result}"
         );
         assert!(result.contains("GetMetadataUriResponse"), "{result}");
-        assert!(result.contains("<Uri>"), "{result}");
+        assert!(result.contains("<tt:Uri>"), "{result}");
 
         let mut base = (*test_config()).clone();
         base.metadata_path = "/cameralab/meta".to_string();
@@ -1717,9 +1734,9 @@ mod tests {
         );
         // MediaUri semantics mirror the onvif-go twin (snapshot: fresh fetch,
         // invalid after reboot, 5 s validity).
-        assert!(result.contains("<InvalidAfterConnect>false</InvalidAfterConnect>"));
-        assert!(result.contains("<InvalidAfterReboot>true</InvalidAfterReboot>"));
-        assert!(result.contains("<Timeout>PT5S</Timeout>"));
+        assert!(result.contains("<tt:InvalidAfterConnect>false</tt:InvalidAfterConnect>"));
+        assert!(result.contains("<tt:InvalidAfterReboot>true</tt:InvalidAfterReboot>"));
+        assert!(result.contains("<tt:Timeout>PT5S</tt:Timeout>"));
     }
 
     #[tokio::test]
@@ -1804,17 +1821,17 @@ mod tests {
 
         // The sub profile block carries its own encoder geometry.
         assert!(
-            result.contains("<Width>640</Width>"),
+            result.contains("<tt:Width>640</tt:Width>"),
             "sub width, got: {result}"
         );
-        assert!(result.contains("<Height>360</Height>"));
-        assert!(result.contains("<FrameRateLimit>15</FrameRateLimit>"));
-        assert!(result.contains("<BitrateLimit>400000</BitrateLimit>"));
+        assert!(result.contains("<tt:Height>360</tt:Height>"));
+        assert!(result.contains("<tt:FrameRateLimit>15</tt:FrameRateLimit>"));
+        assert!(result.contains("<tt:BitrateLimit>400000</tt:BitrateLimit>"));
         assert!(result.contains(r#"token="sub_encoder""#));
 
         // Exactly two Profiles elements — no duplication of the primary.
         assert_eq!(
-            result.matches("<Profiles ").count(),
+            result.matches("<trt:Profiles ").count(),
             2,
             "expected exactly two Profiles elements, got: {result}"
         );
@@ -1825,7 +1842,7 @@ mod tests {
         // No extra_profiles → exactly one Profiles element, primary geometry.
         let handler = GetProfilesHandler::new(test_config());
         let result = handler.handle("", &req_info("10.0.0.1")).await.unwrap();
-        assert_eq!(result.matches("<Profiles ").count(), 1);
+        assert_eq!(result.matches("<trt:Profiles ").count(), 1);
         assert!(!result.contains(r#"token="sub""#));
     }
 
@@ -2001,7 +2018,7 @@ mod tests {
 
         assert!(result.contains("GetVideoEncoderConfigurationsResponse"));
         assert_eq!(
-            result.matches("<Configurations ").count(),
+            result.matches("<trt:Configurations ").count(),
             2,
             "primary + extra encoder configs, got: {result}"
         );
@@ -2011,24 +2028,24 @@ mod tests {
         assert!(enc0 < sub, "primary encoder config must come first");
 
         // Field mirror of GetProfiles' VideoEncoderConfiguration block.
-        assert!(result.contains("<Name>VideoEncoderConfig</Name>"));
-        assert!(result.contains("<UseCount>1</UseCount>"));
-        assert!(result.contains("<Encoding>H264</Encoding>"));
-        assert!(result.contains("<Width>1920</Width>"));
-        assert!(result.contains("<Height>1080</Height>"));
-        assert!(result.contains("<FrameRateLimit>30</FrameRateLimit>"));
-        assert!(result.contains("<BitrateLimit>4000000</BitrateLimit>"));
-        assert!(result.contains("<EncodingInterval>1</EncodingInterval>"));
-        assert!(result.contains("<Width>640</Width>"));
+        assert!(result.contains("<tt:Name>VideoEncoderConfig</tt:Name>"));
+        assert!(result.contains("<tt:UseCount>1</tt:UseCount>"));
+        assert!(result.contains("<tt:Encoding>H264</tt:Encoding>"));
+        assert!(result.contains("<tt:Width>1920</tt:Width>"));
+        assert!(result.contains("<tt:Height>1080</tt:Height>"));
+        assert!(result.contains("<tt:FrameRateLimit>30</tt:FrameRateLimit>"));
+        assert!(result.contains("<tt:BitrateLimit>4000000</tt:BitrateLimit>"));
+        assert!(result.contains("<tt:EncodingInterval>1</tt:EncodingInterval>"));
+        assert!(result.contains("<tt:Width>640</tt:Width>"));
         // No profile wrapper leaks into the standalone listing.
-        assert!(!result.contains("<Profiles "));
+        assert!(!result.contains("<trt:Profiles "));
     }
 
     #[tokio::test]
     async fn test_get_video_encoder_configurations_single_profile() {
         let handler = GetVideoEncoderConfigurationsHandler::new(store_config());
         let result = handler.handle("", &req_info("")).await.unwrap();
-        assert_eq!(result.matches("<Configurations ").count(), 1);
+        assert_eq!(result.matches("<trt:Configurations ").count(), 1);
         assert!(result.contains(r#"token="enc0""#));
     }
 
@@ -2043,10 +2060,10 @@ mod tests {
             .unwrap();
         assert_well_formed(&result, "GetVideoEncoderConfiguration");
         assert!(result.contains("GetVideoEncoderConfigurationResponse"));
-        assert!(result.contains(r#"<Configuration token="enc0">"#));
-        assert_eq!(result.matches("<Configuration ").count(), 1);
-        assert!(result.contains("<Width>1920</Width>"));
-        assert!(result.contains("<FrameRateLimit>30</FrameRateLimit>"));
+        assert!(result.contains(r#"<trt:Configuration token="enc0">"#));
+        assert_eq!(result.matches("<trt:Configuration ").count(), 1);
+        assert!(result.contains("<tt:Width>1920</tt:Width>"));
+        assert!(result.contains("<tt:FrameRateLimit>30</tt:FrameRateLimit>"));
     }
 
     #[tokio::test]
@@ -2056,10 +2073,10 @@ mod tests {
                     </tt:ConfigurationToken></GetVideoEncoderConfiguration>";
         let result = handler.handle(body, &req_info("")).await.unwrap();
         assert!(
-            result.contains(r#"<Configuration token="sub_encoder">"#),
+            result.contains(r#"<trt:Configuration token="sub_encoder">"#),
             "namespace prefix must not defeat token lookup, got: {result}"
         );
-        assert!(result.contains("<Width>640</Width>"));
+        assert!(result.contains("<tt:Width>640</tt:Width>"));
     }
 
     #[tokio::test]
@@ -2097,23 +2114,23 @@ mod tests {
         assert_well_formed(&result, "GetVideoEncoderConfigurationOptions");
 
         assert!(result.contains("GetVideoEncoderConfigurationOptionsResponse"));
-        assert!(result.contains("<Options>"));
-        assert!(result.contains("<QualityRange>"));
-        assert!(result.contains("<Min>1</Min>"));
-        assert!(result.contains("<Max>10</Max>"));
+        assert!(result.contains("<trt:Options>"));
+        assert!(result.contains("<tt:QualityRange>"));
+        assert!(result.contains("<tt:Min>1</tt:Min>"));
+        assert!(result.contains("<tt:Max>10</tt:Max>"));
         // H264 options: every advertised resolution (primary + extras),
         // ranges derived from the primary config's fps.
-        assert!(result.contains("<H264>"));
-        assert!(result.contains(r#"<ResolutionsAvailable Width="1920" Height="1080"/>"#));
-        assert!(result.contains(r#"<ResolutionsAvailable Width="640" Height="360"/>"#));
-        assert!(result.contains("<GovLengthRange>"));
-        assert!(result.contains("<FrameRateRange>"));
-        assert!(result.contains("<EncodingIntervalRange>"));
-        assert!(result.contains("<H264ProfilesSupported>Baseline</H264ProfilesSupported>"));
-        assert!(result.contains("<H264ProfilesSupported>Main</H264ProfilesSupported>"));
-        assert!(result.contains("<H264ProfilesSupported>High</H264ProfilesSupported>"));
+        assert!(result.contains("<tt:H264>"));
+        assert!(result.contains(r#"<tt:ResolutionsAvailable Width="1920" Height="1080"/>"#));
+        assert!(result.contains(r#"<tt:ResolutionsAvailable Width="640" Height="360"/>"#));
+        assert!(result.contains("<tt:GovLengthRange>"));
+        assert!(result.contains("<tt:FrameRateRange>"));
+        assert!(result.contains("<tt:EncodingIntervalRange>"));
+        assert!(result.contains("<tt:H264ProfilesSupported>Baseline</tt:H264ProfilesSupported>"));
+        assert!(result.contains("<tt:H264ProfilesSupported>Main</tt:H264ProfilesSupported>"));
+        assert!(result.contains("<tt:H264ProfilesSupported>High</tt:H264ProfilesSupported>"));
         // No JPEG block: this device does not encode JPEG video.
-        assert!(!result.contains("<JPEG>"));
+        assert!(!result.contains("<tt:JPEG>"));
     }
 
     #[tokio::test]
@@ -2125,9 +2142,9 @@ mod tests {
         let handler = GetVideoEncoderConfigurationOptionsHandler::new(Arc::new(RwLock::new(cfg)));
         let result = handler.handle("", &req_info("")).await.unwrap();
         assert_well_formed(&result, "GetVideoEncoderConfigurationOptions/H265");
-        assert!(result.contains("<QualityRange>"));
-        assert!(!result.contains("<H264>"));
-        assert!(!result.contains("<JPEG>"));
+        assert!(result.contains("<tt:QualityRange>"));
+        assert!(!result.contains("<tt:H264>"));
+        assert!(!result.contains("<tt:JPEG>"));
     }
 
     // -- SetVideoEncoderConfiguration ------------------------------------
@@ -2135,7 +2152,7 @@ mod tests {
     fn set_encoder_body(token: &str, fields: &str) -> String {
         format!(
             "<SetVideoEncoderConfiguration>\
-             <Configuration token=\"{token}\">{fields}</Configuration>\
+             <trt:Configuration token=\"{token}\">{fields}</trt:Configuration>\
              <ForcePersistence>true</ForcePersistence>\
              </SetVideoEncoderConfiguration>"
         )
@@ -2149,22 +2166,25 @@ mod tests {
 
         let body = set_encoder_body(
             "enc0",
-            "<Name>renamed</Name><UseCount>3</UseCount><Encoding>H264</Encoding>\
-             <Resolution><Width>1280</Width><Height>720</Height></Resolution>\
-             <RateControl><FrameRateLimit>15</FrameRateLimit>\
-             <BitrateLimit>1000000</BitrateLimit>\
-             <EncodingInterval>1</EncodingInterval></RateControl>",
+            "<tt:Name>renamed</tt:Name><tt:UseCount>3</tt:UseCount><tt:Encoding>H264</tt:Encoding>\
+             <Resolution><tt:Width>1280</tt:Width><tt:Height>720</tt:Height></Resolution>\
+             <RateControl><tt:FrameRateLimit>15</tt:FrameRateLimit>\
+             <tt:BitrateLimit>1000000</tt:BitrateLimit>\
+             <tt:EncodingInterval>1</tt:EncodingInterval></RateControl>",
         );
         let ack = set.handle(&body, &req_info("")).await.unwrap();
-        assert!(ack.contains("<SetVideoEncoderConfigurationResponse/>"));
+        assert!(ack.contains("<trt:SetVideoEncoderConfigurationResponse"));
         assert_well_formed(&ack, "SetVideoEncoderConfiguration");
 
         let after = get.handle("", &req_info("")).await.unwrap();
-        assert!(after.contains("<Width>1280</Width>"));
-        assert!(after.contains("<Height>720</Height>"));
-        assert!(after.contains("<FrameRateLimit>15</FrameRateLimit>"));
-        assert!(after.contains("<BitrateLimit>1000000</BitrateLimit>"));
-        assert!(!after.contains("<Width>1920</Width>"), "old width gone");
+        assert!(after.contains("<tt:Width>1280</tt:Width>"));
+        assert!(after.contains("<tt:Height>720</tt:Height>"));
+        assert!(after.contains("<tt:FrameRateLimit>15</tt:FrameRateLimit>"));
+        assert!(after.contains("<tt:BitrateLimit>1000000</tt:BitrateLimit>"));
+        assert!(
+            !after.contains("<tt:Width>1920</tt:Width>"),
+            "old width gone"
+        );
     }
 
     #[tokio::test]
@@ -2176,15 +2196,15 @@ mod tests {
         // Only the resolution is sent — fps/bitrate/encoding stay put.
         let body = set_encoder_body(
             "enc0",
-            "<Resolution><Width>640</Width><Height>360</Height></Resolution>",
+            "<Resolution><tt:Width>640</tt:Width><tt:Height>360</tt:Height></Resolution>",
         );
         set.handle(&body, &req_info("")).await.unwrap();
         let after = get.handle("", &req_info("")).await.unwrap();
-        assert!(after.contains("<Width>640</Width>"));
-        assert!(after.contains("<Height>360</Height>"));
-        assert!(after.contains("<FrameRateLimit>30</FrameRateLimit>"));
-        assert!(after.contains("<BitrateLimit>4000000</BitrateLimit>"));
-        assert!(after.contains("<Encoding>H264</Encoding>"));
+        assert!(after.contains("<tt:Width>640</tt:Width>"));
+        assert!(after.contains("<tt:Height>360</tt:Height>"));
+        assert!(after.contains("<tt:FrameRateLimit>30</tt:FrameRateLimit>"));
+        assert!(after.contains("<tt:BitrateLimit>4000000</tt:BitrateLimit>"));
+        assert!(after.contains("<tt:Encoding>H264</tt:Encoding>"));
     }
 
     #[tokio::test]
@@ -2204,9 +2224,9 @@ mod tests {
             .handle(&get_encoder_body("enc0"), &req_info(""))
             .await
             .unwrap();
-        assert!(after.contains("<Width>320</Width>"));
-        assert!(after.contains("<Height>240</Height>"));
-        assert!(after.contains("<FrameRateLimit>10</FrameRateLimit>"));
+        assert!(after.contains("<tt:Width>320</tt:Width>"));
+        assert!(after.contains("<tt:Height>240</tt:Height>"));
+        assert!(after.contains("<tt:FrameRateLimit>10</tt:FrameRateLimit>"));
     }
 
     #[tokio::test]
@@ -2217,7 +2237,7 @@ mod tests {
 
         let body = set_encoder_body(
             "sub_encoder",
-            "<Resolution><Width>320</Width><Height>180</Height></Resolution>",
+            "<Resolution><tt:Width>320</tt:Width><tt:Height>180</tt:Height></Resolution>",
         );
         set.handle(&body, &req_info("")).await.unwrap();
 
@@ -2225,13 +2245,13 @@ mod tests {
             .handle(&get_encoder_body("sub_encoder"), &req_info(""))
             .await
             .unwrap();
-        assert!(sub.contains("<Width>320</Width>"));
+        assert!(sub.contains("<tt:Width>320</tt:Width>"));
         // Primary untouched.
         let main = get
             .handle(&get_encoder_body("enc0"), &req_info(""))
             .await
             .unwrap();
-        assert!(main.contains("<Width>1920</Width>"));
+        assert!(main.contains("<tt:Width>1920</tt:Width>"));
     }
 
     #[tokio::test]
@@ -2266,7 +2286,7 @@ mod tests {
         let set = SetVideoEncoderConfigurationHandler::new(store_config());
         let err = set
             .handle(
-                &set_encoder_body("enc0", "<Encoding>MPG4</Encoding>"),
+                &set_encoder_body("enc0", "<tt:Encoding>MPG4</tt:Encoding>"),
                 &req_info(""),
             )
             .await
@@ -2284,7 +2304,7 @@ mod tests {
         let set = SetVideoEncoderConfigurationHandler::new(store_config());
         let err = set
             .handle(
-                &set_encoder_body("enc0", "<Encoding>JPEG</Encoding>"),
+                &set_encoder_body("enc0", "<tt:Encoding>JPEG</tt:Encoding>"),
                 &req_info(""),
             )
             .await
@@ -2304,7 +2324,7 @@ mod tests {
             .handle(
                 &set_encoder_body(
                     "enc0",
-                    "<RateControl><EncodingInterval>2</EncodingInterval></RateControl>",
+                    "<RateControl><tt:EncodingInterval>2</tt:EncodingInterval></RateControl>",
                 ),
                 &req_info(""),
             )
@@ -2323,7 +2343,7 @@ mod tests {
             .handle(
                 &set_encoder_body(
                     "enc0",
-                    "<Resolution><Width>abc</Width><Height>720</Height></Resolution>",
+                    "<Resolution><tt:Width>abc</tt:Width><tt:Height>720</tt:Height></Resolution>",
                 ),
                 &req_info(""),
             )
@@ -2346,11 +2366,14 @@ mod tests {
         };
         let body = set_encoder_body(
             "enc0",
-            "<Resolution><Width>800</Width><Height>600</Height></Resolution>",
+            "<Resolution><tt:Width>800</tt:Width><tt:Height>600</tt:Height></Resolution>",
         );
         set.handle(&body, &req_info("")).await.unwrap();
         let p = profiles.handle("", &req_info("")).await.unwrap();
-        assert!(p.contains("<Width>800</Width>"), "GetProfiles must see it");
+        assert!(
+            p.contains("<tt:Width>800</tt:Width>"),
+            "GetProfiles must see it"
+        );
     }
 
     #[tokio::test]
@@ -2407,7 +2430,7 @@ mod tests {
                 "got: {result}"
             );
             assert!(
-                result.contains("<TotalNumber>1</TotalNumber>"),
+                result.contains("<tt:TotalNumber>1</tt:TotalNumber>"),
                 "got: {result}"
             );
         }
@@ -2430,14 +2453,14 @@ mod tests {
             .await
             .unwrap();
         assert_well_formed(&result, "SetSynchronizationPoint");
-        assert!(result.contains("<SetSynchronizationPointResponse/>"));
+        assert!(result.contains("<trt:SetSynchronizationPointResponse"));
         assert_eq!(counter.load(Ordering::SeqCst), 1);
 
         // Without a hook the action still acks — keyframe signaling is
         // host-optional.
         let bare = SetSynchronizationPointHandler::new(None);
         let r2 = bare.handle("", &req_info("")).await.unwrap();
-        assert!(r2.contains("<SetSynchronizationPointResponse/>"));
+        assert!(r2.contains("<trt:SetSynchronizationPointResponse"));
         assert_eq!(counter.load(Ordering::SeqCst), 1, "no hook, no fire");
     }
 
@@ -2460,7 +2483,7 @@ mod tests {
                 result.contains("soap:Envelope"),
                 "{action}: SOAP envelope, got: {result}"
             );
-            let root = format!("<{action}Response/>");
+            let root = format!("<trt:{action}Response");
             assert!(
                 result.contains(&root),
                 "{action}: expected the bare empty root {root}, got: {result}"
@@ -2479,20 +2502,20 @@ mod tests {
         assert_well_formed(&result, "GetServiceCapabilities");
 
         assert!(result.contains("GetServiceCapabilitiesResponse"));
-        assert!(result.contains("<Capabilities"));
+        assert!(result.contains("<trt:Capabilities"));
         assert!(result.contains(r#"SnapshotUri="true""#));
         // Honest capability flags: no rotation/OSD/EXI, no multicast;
         // RTP over TCP (RTSP interleaved) is served.
         assert!(result.contains(r#"Rotation="false""#));
         assert!(result.contains(r#"OSD="false""#));
-        assert!(result.contains("<ProfileCapabilities"));
+        assert!(result.contains("<tt:ProfileCapabilities"));
         assert!(result.contains(r#"MaximumNumberOfProfiles="1""#));
-        assert!(result.contains("<StreamingCapabilities"));
+        assert!(result.contains("<tt:StreamingCapabilities"));
         assert!(result.contains(r#"RTPMulticast="false""#));
         assert!(result.contains(r#"RTP_RTSP_TCP="true""#));
         assert!(result.contains(r#"NoRTSPStreaming="false""#));
-        // media.rs wire style: unprefixed children.
-        assert!(!result.contains("trt:"));
+        // media.rs wire style: ONVIF-qualified elements (issue #95).
+        assert!(result.contains("<trt:GetServiceCapabilitiesResponse"));
     }
 
     #[tokio::test]
@@ -2534,7 +2557,7 @@ mod tests {
             Some("t")
         );
         assert_eq!(
-            parse_element_text("<Width> 42 </Width>", "Width"),
+            parse_element_text("<tt:Width> 42 </tt:Width>", "Width"),
             Some("42")
         );
         assert_eq!(
