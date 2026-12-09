@@ -1,16 +1,16 @@
 source: onvif-go (github.com/mickeyzzc/onvif-go) PR #181 / issue #179
-source_commit: 1e221a9
+source_commit: a480b4b
 synced: 2026-12-09
-note: empty-uri vector corrected (ok=false, EmptyMediaUri) and README error-name rule; synced from onvif-go #184
+note: schema v1.1 applicability.requires (live-flow, multi-response-device); synced from onvif-go #185
 files:
 3458f9fdbe96bf2eefbb9ff5d1f38322521721bcafd2dab8bd0c3d6eb3025b87  conformance/matrix.json
-81aabb35b876e7cf2473c2ec544a1b3151831890b01f24859e139fc3ad73f2da  conformance/README.md
+b1aa65b34540e355d275564c89c8e03a9855d1ca9165b3246330d4bcb68d7610  conformance/README.md
 ddda9e43a9ee18c5b8d95aab7435c78d21b8349af3e7609b7d7c0b6245cca57e  conformance/vectors/client/device/get-capabilities.json
 2a6877b9adf0fd290ede460c2888e711c4e7a667553f2159a2b34dc88f660e33  conformance/vectors/client/device/get-device-information.json
 68f58ba1a4d4ee0784bf651436ebde69a1fb4e8f17842e3d1a8f7ef79035ced0  conformance/vectors/client/device/get-system-date-and-time.json
 029196184f954940605627a92e838e9b5b3d6f917a7c0e32666e213ba0e0773c  conformance/vectors/client/events/notify.cell-motion.json
-ffff00e84a240809725ba55600a306601b617c200587b8725f2f12f8f6449ade  conformance/vectors/client/events/pull-messages.motion-alarm.json
-1901b696fb82fbdc8ae1e42825264baadf7890b07c64b9c8b496670fc359225c  conformance/vectors/client/media2/get-profiles.json
+2598074f30a13ca42b656bb6aa5a0f642eaff86027733d72d54dd3f51a2f4fcf  conformance/vectors/client/events/pull-messages.motion-alarm.json
+ce49b11ff7a0ad792da579f081f3acf0efded298a8d40ed28897a2c328365abc  conformance/vectors/client/media2/get-profiles.json
 addcdfcb660d6f07456563937ada84841c0cb4fd560f6506f21d01f310e232d0  conformance/vectors/client/media/get-profiles.json
 c203afa445f8d2b224739bcc4da358c20b6671fb0b3161f519d5c000417c7984  conformance/vectors/client/media/get-snapshot-uri.normal.json
 5d85a8bd5ea61257060d8130548ec353e31fc50e135683da13f42e0e7bd83b8f  conformance/vectors/client/media/get-stream-uri.empty-uri.json

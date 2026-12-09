@@ -32,5 +32,10 @@
       "events.motion.state": "true"
     }
   },
-  "normalize": ["utc-time"]
+  "normalize": ["utc-time"],
+  "applicability": {
+    "requires": [
+      "live-flow"
+    ]
+  }
 }
