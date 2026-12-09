@@ -424,32 +424,10 @@ fn check_assertion(elements: &[Elem], a: &Assertion) -> Result<(), String> {
 /// Vectors outside onvif-rs's served surface. Schema v1 has no
 /// `applicability` field yet (tracked for v1.1); until then each harness
 /// names its exclusions with a reason instead of silently passing.
-const NOT_APPLICABLE: &[(&str, &str)] = &[
-    (
-        "server/device/get-network-interfaces/authorized",
-        "onvif-rs answers GetNetworkInterfaces with an honest empty response (device.rs)",
-    ),
-    (
-        "server/media/get-profiles/authorized",
-        "media responses emit unqualified elements (no trt/tt namespaces) - onvif-rs#95",
-    ),
-    (
-        "server/media/get-service-capabilities/authorized",
-        "media responses emit unqualified elements (no trt/tt namespaces) - onvif-rs#95",
-    ),
-    (
-        "server/media/get-snapshot-uri/authorized",
-        "media responses emit unqualified elements (no trt/tt namespaces) - onvif-rs#95",
-    ),
-    (
-        "server/media/get-stream-uri/authorized",
-        "media responses emit unqualified elements (no trt/tt namespaces) - onvif-rs#95",
-    ),
-    (
-        "server/media/get-video-encoder-configurations/authorized",
-        "media responses emit unqualified elements (no trt/tt namespaces) - onvif-rs#95",
-    ),
-];
+const NOT_APPLICABLE: &[(&str, &str)] = &[(
+    "server/device/get-network-interfaces/authorized",
+    "onvif-rs answers GetNetworkInterfaces with an honest empty response (device.rs)",
+)];
 
 #[tokio::test]
 async fn every_server_vector_passes() {
