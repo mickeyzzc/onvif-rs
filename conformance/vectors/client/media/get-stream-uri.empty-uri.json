@@ -19,8 +19,8 @@
     "</s:Envelope>"
   ],
   "expect": {
-    "ok": true,
-    "fields": { "media.stream_uri": "" }
+    "ok": false,
+    "error": "EmptyMediaUri"
   },
   "normalize": []
 }

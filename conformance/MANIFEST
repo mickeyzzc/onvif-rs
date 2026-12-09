@@ -1,10 +1,10 @@
 source: onvif-go (github.com/mickeyzzc/onvif-go) PR #181 / issue #179
-source_commit: 0ecd31e
-synced: 2026-12-07
-note: source PR #181 squash-merged as 0ecd31e; vector contents unchanged since 7c937d8
+source_commit: 1e221a9
+synced: 2026-12-09
+note: empty-uri vector corrected (ok=false, EmptyMediaUri) and README error-name rule; synced from onvif-go #184
 files:
 3458f9fdbe96bf2eefbb9ff5d1f38322521721bcafd2dab8bd0c3d6eb3025b87  conformance/matrix.json
-de6baa0d60ea35e7258d2498f3958afbd3fca872c52f4c16dca95d39c20d7797  conformance/README.md
+81aabb35b876e7cf2473c2ec544a1b3151831890b01f24859e139fc3ad73f2da  conformance/README.md
 ddda9e43a9ee18c5b8d95aab7435c78d21b8349af3e7609b7d7c0b6245cca57e  conformance/vectors/client/device/get-capabilities.json
 2a6877b9adf0fd290ede460c2888e711c4e7a667553f2159a2b34dc88f660e33  conformance/vectors/client/device/get-device-information.json
 68f58ba1a4d4ee0784bf651436ebde69a1fb4e8f17842e3d1a8f7ef79035ced0  conformance/vectors/client/device/get-system-date-and-time.json
@@ -13,7 +13,7 @@ ffff00e84a240809725ba55600a306601b617c200587b8725f2f12f8f6449ade  conformance/ve
 1901b696fb82fbdc8ae1e42825264baadf7890b07c64b9c8b496670fc359225c  conformance/vectors/client/media2/get-profiles.json
 addcdfcb660d6f07456563937ada84841c0cb4fd560f6506f21d01f310e232d0  conformance/vectors/client/media/get-profiles.json
 c203afa445f8d2b224739bcc4da358c20b6671fb0b3161f519d5c000417c7984  conformance/vectors/client/media/get-snapshot-uri.normal.json
-8fbadb7fe3ee62a50a158d39fce016bc88cecfc607761508b05a83ab158a87c0  conformance/vectors/client/media/get-stream-uri.empty-uri.json
+5d85a8bd5ea61257060d8130548ec353e31fc50e135683da13f42e0e7bd83b8f  conformance/vectors/client/media/get-stream-uri.empty-uri.json
 bfd01ac27a0fd4ea2a7cbb7539184dfefead99347211adae9d322356c03c2172  conformance/vectors/client/media/get-stream-uri.no-mediauri-wrapper.json
 3216f2e39beb215020a7b0900f40787d4a4936e28c149ca6458f252e681842e2  conformance/vectors/client/media/get-stream-uri.normal.json
 755b44c8b4f3b9ca4b816364d100cd2e4bebb54316a0384b7cd5c2ad1dcc7337  conformance/vectors/client/media/get-stream-uri.soap11-prefixes.json

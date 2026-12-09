@@ -217,10 +217,7 @@ fn civil_from_unix(unix: i64) -> (i64, i64, i64, i64, i64, i64) {
 
 /// Client vectors where onvif-rs currently diverges from the shared
 /// contract; each is tracked by an issue instead of silently passing.
-const KNOWN_DIVERGENCES: &[(&str, &str)] = &[(
-    "client/media/get-stream-uri/empty-uri",
-    "onvif-rs errors on an empty tt:Uri; the Go twin returns an empty MediaUri",
-)];
+const KNOWN_DIVERGENCES: &[(&str, &str)] = &[];
 
 #[tokio::test]
 async fn every_client_vector_passes() {
@@ -243,7 +240,14 @@ async fn every_client_vector_passes() {
             continue;
         }
         let response = v.response.join("\n");
-        let status = if expect_ok(v) { 200 } else { 400 };
+        // The recorded device behavior decides the HTTP status: a SOAP
+        // Fault was a 400, a well-formed but unusable response (for
+        // example an empty tt:Uri) was a 200 the client had to reject.
+        let status = if response.contains("Fault>") {
+            400
+        } else {
+            200
+        };
         let port = fake_device(response.clone(), status).await;
         let endpoint = format!("http://127.0.0.1:{port}/onvif/device_service");
         let media2_endpoint = format!("http://127.0.0.1:{port}/onvif/media2_service");
@@ -330,8 +334,23 @@ async fn every_client_vector_passes() {
                 fields.check("media.profiles[1].width", &width.to_string());
             }
             "GetStreamUri" => {
-                let uri = client.get_stream_uri("main").await.expect("stream uri");
-                fields.check("media.stream_uri", &uri.uri);
+                if expect_ok(v) {
+                    let uri = client.get_stream_uri("main").await.expect("stream uri");
+                    fields.check("media.stream_uri", &uri.uri);
+                } else {
+                    // Well-formed response, unusable URI: the client must
+                    // reject it with diagnostics instead of returning "".
+                    let err = client
+                        .get_stream_uri("main")
+                        .await
+                        .expect_err("empty uri must be rejected");
+                    let msg = err.to_string();
+                    assert!(
+                        msg.contains("empty media URI"),
+                        "{}: error {msg:?} does not mention the empty media URI",
+                        v.id
+                    );
+                }
             }
             "GetSnapshotUri" => {
                 let uri = client.get_snapshot_uri("main").await.expect("snapshot uri");
