@@ -40,6 +40,22 @@ Out of scope: consumers' TLS termination, credential storage, HTTP server
 hardening beyond the library's own limits (those belong to the embedding
 application).
 
+## Security posture
+
+Defaults are chosen to fail closed:
+
+| Surface | Default | Rationale |
+|---|---|---|
+| SOAP server authentication | Credentials required: an empty password refuses to start unless `allow_no_auth = true` is set deliberately | An open ONVIF server is an open camera-control plane |
+| WS-Security | UsernameToken PasswordText/PasswordDigest, verified in constant time; an empty password never authenticates | ONVIF's baseline token |
+| HTTP Digest | Off by default (`http_digest`); when enabled, nonces expire after 300 s and `nc` must advance | Profile S deployments without TLS |
+| TLS listener | Off (`tls` cargo feature); certificate and key are both-or-neither, with no silent plaintext fallback | Transport belongs to the embedder |
+| Client TLS | Not supported (`http://` only) | The library carries no TLS client stack |
+| IP address filter | Not installed unless the host adds one; enforced before SOAP processing (403) | Defense in depth |
+
+Enforcement: `src/server.rs` (`validate_config`, Digest gate), `src/auth.rs`
+(token verification), `src/device.rs` (IP filter management).
+
 ## Safe harbor
 
 Fuzzing and penetration testing against your own deployments, and
