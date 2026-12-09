@@ -1,6 +1,3 @@
-> **Synced copy.** Canonical source: `mickeyzzc/onvif-go` `conformance/` (schema v1).
-> This copy is pinned in `MANIFEST`; edit the source, then re-sync.
-
 # ONVIF Conformance Vectors
 
 Language-neutral ONVIF vectors shared by `onvif-go`, `onvif-rs` and
@@ -94,7 +91,10 @@ vector has a unique `id` of the form `<kind>/<service>/<action>/<case>`.
   `media.profiles[0].token`, `ptz.status.pan`,
   `events.motion.state`, …).
 - When `ok` is false, `expect.error` is the fault code local name
-  (`NotAuthorized`, `NotSupported`, …).
+  (`NotAuthorized`, `NotSupported`, …) or, when the response is
+  well-formed but semantically unusable, a shared client validation
+  error name: `EmptyMediaUri` (a `tt:Uri` element that is present but
+  empty). Harnesses map their native error to the shared name.
 - `device_fixture` names the captured device behavior; `generic` means
   spec-normal behavior, `quirk-*` names a known firmware deviation.
 
