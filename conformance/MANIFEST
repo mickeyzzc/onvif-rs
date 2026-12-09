@@ -1,7 +1,7 @@
 source: onvif-go (github.com/mickeyzzc/onvif-go) PR #181 / issue #179
-source_commit: 7c937d8
+source_commit: 0ecd31e
 synced: 2026-12-07
-note: update after the source PR is merged (squash changes the commit)
+note: source PR #181 squash-merged as 0ecd31e; vector contents unchanged since 7c937d8
 files:
 3458f9fdbe96bf2eefbb9ff5d1f38322521721bcafd2dab8bd0c3d6eb3025b87  conformance/matrix.json
 de6baa0d60ea35e7258d2498f3958afbd3fca872c52f4c16dca95d39c20d7797  conformance/README.md
