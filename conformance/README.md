@@ -116,11 +116,25 @@ differ only in the masked field compare equal, and a document with any
 other byte changed compares different. The reference implementation and
 its tests live in `conformance_test.go` at the repository root.
 
-## Applicability
+## Applicability (v1.1, additive)
 
-Schema v1 has no `applicability` field yet. Until v1.1 adds it, a harness
-may exclude a vector only with a documented reason in code (never
-silently): e.g. an honest empty response or a tracked divergence issue.
+A vector applies to every harness of its `kind` that covers its `service`.
+The optional `applicability.requires` array narrows that: the harness must
+declare every listed capability.
+
+| Capability | Meaning |
+|---|---|
+| `live-flow` | the vector needs a live multi-step device flow (for example a pull-point subscription dance), not one request/response |
+| `multi-response-device` | the fake device must answer differently per path or per call |
+
+A harness may skip a vector only in one of these cases, never silently:
+
+1. it lacks a capability the vector requires (log the capability);
+2. the vector's kind or service is outside the harness's declared surface
+   (for example a server-only harness and a client vector);
+3. a tracked implementation divergence exists (the skip names the issue).
+
+Harness capability sets and surface limits live in the harness code.
 
 ## Sync policy
 

@@ -44,7 +44,16 @@ struct Vector {
     response: Vec<String>,
     #[serde(default)]
     normalize: Vec<String>,
+    #[serde(default)]
+    applicability: Option<Applicability>,
     expect: Expect,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Applicability {
+    #[serde(default)]
+    requires: Vec<String>,
 }
 
 #[allow(dead_code)] // some schema fields are only needed to accept the JSON
@@ -219,6 +228,24 @@ fn civil_from_unix(unix: i64) -> (i64, i64, i64, i64, i64, i64) {
 /// contract; each is tracked by an issue instead of silently passing.
 const KNOWN_DIVERGENCES: &[(&str, &str)] = &[];
 
+/// Capabilities this harness implements (schema v1.1 applicability).
+/// The pull-point dance is covered by tests/events_pullpoint.rs instead.
+const HARNESS_CAPABILITIES: &[(&str, bool)] =
+    &[("live-flow", false), ("multi-response-device", false)];
+
+/// First capability the vector requires that the harness does not have.
+fn missing_capability(v: &Vector, capabilities: &[(&str, bool)]) -> Option<String> {
+    let required = v.applicability.as_ref()?.requires.as_slice();
+    required
+        .iter()
+        .find(|capability| {
+            !capabilities
+                .iter()
+                .any(|(name, implemented)| name == &capability.as_str() && *implemented)
+        })
+        .cloned()
+}
+
 #[tokio::test]
 async fn every_client_vector_passes() {
     let vectors = load_vectors(Path::new("conformance/vectors"), "client");
@@ -230,13 +257,10 @@ async fn every_client_vector_passes() {
             eprintln!("skip {}: {reason}", v.id);
             continue;
         }
-        // PullMessages needs a live subscription dance (create -> pull);
-        // that flow is covered by tests/events_pullpoint.rs instead.
-        if v.action == "PullMessages" {
-            eprintln!(
-                "skip {}: pull-point flow covered by events_pullpoint.rs",
-                v.id
-            );
+        // Schema v1.1 applicability: a vector that requires a capability
+        // this harness does not implement is skipped by name, never silently.
+        if let Some(missing) = missing_capability(v, HARNESS_CAPABILITIES) {
+            eprintln!("skip {}: harness lacks capability {missing:?}", v.id);
             continue;
         }
         let response = v.response.join("\n");

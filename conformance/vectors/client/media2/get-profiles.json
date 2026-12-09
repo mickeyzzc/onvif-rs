@@ -31,5 +31,10 @@
       "media2.profiles[0].width": "2560"
     }
   },
-  "normalize": []
+  "normalize": [],
+  "applicability": {
+    "requires": [
+      "multi-response-device"
+    ]
+  }
 }

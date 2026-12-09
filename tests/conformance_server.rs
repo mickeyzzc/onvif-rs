@@ -62,6 +62,10 @@ struct Vector {
     response: Vec<String>,
     #[serde(default)]
     normalize: Vec<String>,
+    /// Schema v1.1: capabilities a vector requires. The server half has
+    /// none to gate yet; accepted so a future tagged vector still parses.
+    #[serde(default)]
+    applicability: Option<serde_json::Value>,
     expect: Expect,
 }
 
