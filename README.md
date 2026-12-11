@@ -182,6 +182,8 @@ Consumers like the MiBee NVR match SOAP responses by local element names on the 
 
 This project follows strict **TDD** — see [CONTRIBUTING.md](CONTRIBUTING.md). CI enforces `rustfmt`, `clippy -D warnings`, and the full test suite (691 tests incl. golden response strings); `main` is protected (PR-only merges, CI required).
 
+Cross-library ONVIF conformance vectors (shared with the Go and C siblings) live in [`conformance/`](conformance/README.md) and are replayed by `tests/conformance_server.rs` / `tests/conformance_client.rs`; schema v1.1, normalization whitelist and sync policy are documented there.
+
 ## Status
 
 v0.13.0 — seams (`ImagingParams`, `DeviceConfig`, media registration) are settling but not frozen. Production-tested daily at [Mi-Bee Studio](https://github.com/Mi-Bee-Studio) against the MiBee NVR.

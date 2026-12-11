@@ -179,6 +179,8 @@ MiBee NVR 这类消费方按本地元素名在原始字节流上匹配 SOAP 响�
 
 本项目严格执行 **TDD**，见 [CONTRIBUTING.md](CONTRIBUTING.md)。CI 强制 `rustfmt`、`clippy -D warnings` 与全量测试（691 个，含 golden 响应串）；`main` 分支受保护（仅 PR 合入，CI 必过）。
 
+跨语言 ONVIF 一致性向量（与 Go/C 姊妹库共享）在 [`conformance/`](conformance/README.md)，由 `tests/conformance_server.rs` / `tests/conformance_client.rs` 回放；schema v1.1、归一化白名单与同步规约见该文档。
+
 ## 状态
 
 v0.13.0 —— 接缝（`ImagingParams`、`DeviceConfig`、media 注册）趋于稳定但尚未冻结。在 [Mi-Bee Studio](https://github.com/Mi-Bee-Studio) 每日对 MiBee NVR 生产验证。
