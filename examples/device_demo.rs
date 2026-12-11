@@ -153,17 +153,28 @@ async fn discovery_probe(port: u16) -> Result<String> {
 /// Extract the text of the first `<tag ...>` element, matching the exact
 /// tag name (a prefix like `<tt:Day` must not match `<tt:DaylightSavings`).
 fn xml_field(xml: &str, tag: &str) -> String {
-    let open = format!("<{tag}");
+    // Namespace prefixes are load-bearing on the wire but not interesting
+    // here: match the local name of any open tag (<Uri, <tt:Uri, <d:XAddrs>).
     let mut from = 0;
-    while let Some(rel) = xml[from..].find(&open) {
-        let after = from + rel + open.len();
-        let next = xml[after..].chars().next().unwrap_or('>');
-        if next == '>' || next == ' ' || next == '/' {
+    while let Some(rel) = xml[from..].find('<') {
+        let lt = from + rel;
+        let rest = &xml[lt + 1..];
+        if rest.starts_with('/') || rest.starts_with('?') || rest.starts_with('!') {
+            from = lt + 1;
+            continue;
+        }
+        let name_end = rest
+            .find(|c: char| ['>', ' ', '/'].contains(&c))
+            .unwrap_or(rest.len());
+        let name = &rest[..name_end];
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local == tag {
+            let after = lt + 1 + name_end;
             let start = xml[after..].find('>').map_or(after, |g| after + g + 1);
             let end = xml[start..].find("</").map_or(start, |e| start + e);
             return xml[start..end].trim().to_string();
         }
-        from = after;
+        from = lt + 1;
     }
     String::new()
 }
@@ -327,12 +338,12 @@ async fn main() -> Result<()> {
     }
     let date = format!(
         "{}-{}-{} {}:{}:{}",
-        xml_field(&body, "tt:Year"),
-        xml_field(&body, "tt:Month"),
-        xml_field(&body, "tt:Day"),
-        xml_field(&body, "tt:Hour"),
-        xml_field(&body, "tt:Minute"),
-        xml_field(&body, "tt:Second")
+        xml_field(&body, "Year"),
+        xml_field(&body, "Month"),
+        xml_field(&body, "Day"),
+        xml_field(&body, "Hour"),
+        xml_field(&body, "Minute"),
+        xml_field(&body, "Second")
     );
     println!("[client] GetSystemDateAndTime (anonymous) -> {date} UTC");
 
@@ -348,8 +359,8 @@ async fn main() -> Result<()> {
     if code != 200 {
         bail!("digest-authenticated GetDeviceInformation failed: HTTP {code}: {body}");
     }
-    let model = xml_field(&body, "tds:Model");
-    let serial = xml_field(&body, "tds:SerialNumber");
+    let model = xml_field(&body, "Model");
+    let serial = xml_field(&body, "SerialNumber");
     if serial != SERIAL {
         bail!("SerialNumber mismatch: got {serial:?} want {SERIAL:?}");
     }
@@ -367,7 +378,7 @@ async fn main() -> Result<()> {
     if code != 200 {
         bail!("GetProfiles failed: HTTP {code}: {body}");
     }
-    if !body.contains("<Width>1280</Width>") || !body.contains("<Height>720</Height>") {
+    if !body.contains("<tt:Width>1280</tt:Width>") || !body.contains("<tt:Height>720</tt:Height>") {
         bail!("GetProfiles must report 1280x720");
     }
     println!("[client] GetProfiles -> 1280x720 @ 25 fps");
@@ -396,7 +407,7 @@ async fn main() -> Result<()> {
 
     match discovery_probe(port).await {
         Ok(matches) => {
-            let xaddr = xml_field(&matches, "d:XAddrs");
+            let xaddr = xml_field(&matches, "XAddrs");
             if !xaddr.contains(&format!("127.0.0.1:{port}")) {
                 bail!("ProbeMatches XAddrs must point at this server, got {xaddr:?}");
             }
