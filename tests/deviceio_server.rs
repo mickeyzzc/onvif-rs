@@ -69,7 +69,11 @@ async fn deviceio_relay_loop_through_the_server() {
         matches!(bad, onvif_device_rs::client::ClientError::Fault { .. }),
         "{bad:?}"
     );
-    assert!(bad.to_string().contains("relay output"), "{bad}");
+    assert!(
+        bad.to_string()
+            .contains("relay output \"missing\" not found"),
+        "{bad}"
+    );
 
     let inputs = client.get_digital_inputs().await.expect("inputs");
     assert_eq!(inputs.len(), 1);
