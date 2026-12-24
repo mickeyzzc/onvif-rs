@@ -135,6 +135,10 @@ pub struct DeviceServiceHandlers {
     /// and the served `/onvif/media2_service` route agree. Default
     /// `false` — the pre-Media2 GetServices bytes are unchanged.
     support_media2: bool,
+    /// Advertise the DeviceIO service (ver10/deviceIO) in GetServices —
+    /// the entry paired with `register_deviceio_actions`; default `false`
+    /// so pre-DeviceIO GetServices bytes are unchanged.
+    support_deviceio: bool,
     /// Host-side effects for write operations (issue #49); `None` = every
     /// hook is a no-op.
     host: Option<Arc<dyn DeviceHooks>>,
@@ -190,6 +194,7 @@ impl DeviceServiceHandlers {
             ip_filter: None,
             access_policy: None,
             support_media2: false,
+            support_deviceio: false,
             host: None,
             scopes: RwLock::new(scopes),
             hostname: RwLock::new(None),
@@ -244,6 +249,16 @@ impl DeviceServiceHandlers {
     #[must_use]
     pub fn with_media2_support(mut self, support: bool) -> Self {
         self.support_media2 = support;
+        self
+    }
+
+    /// Advertise the DeviceIO service (ver10/deviceIO/wsdl) in GetServices
+    /// on the device service XAddr. Pair with
+    /// [`crate::deviceio::register_deviceio_actions`]. Default `false` —
+    /// existing GetServices bytes unchanged.
+    #[must_use]
+    pub fn with_deviceio_support(mut self, support: bool) -> Self {
+        self.support_deviceio = support;
         self
     }
 
@@ -541,6 +556,9 @@ impl DeviceServiceHandlers {
         // the Version block matches the existing entries' shape.
         if self.support_media2 {
             services.push((crate::media2::MEDIA2_SERVICE, "/media2_service"));
+        }
+        if self.support_deviceio {
+            services.push((crate::namespaces::DEVICE_IO_SERVICE, "/device_service"));
         }
 
         let mut w = Writer::new_with_indent(Vec::new(), b' ', 2);

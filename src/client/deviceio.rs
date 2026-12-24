@@ -610,9 +610,11 @@ impl SoapClient {
     }
 
     /// Push a physical audio output configuration
-    /// (SetAudioOutputConfiguration); `force_persistence` asks the device
-    /// to keep it across reboots.
-    pub async fn set_audio_output_configuration(
+    /// (DeviceIO SetAudioOutputConfiguration); `force_persistence` asks the
+    /// device to keep it across reboots. The `deviceio_` prefix keeps this
+    /// distinct from the Media service's `set_audio_output_configuration`
+    /// (same WSDL action name, different service).
+    pub async fn set_deviceio_audio_output_configuration(
         &self,
         config: &AudioOutputConfiguration,
         force_persistence: bool,

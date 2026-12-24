@@ -13,11 +13,10 @@
 //!
 //! Request envelopes are byte-compatible with what the Go package marshals
 //! (`trt:` prefixes, `xmlns:trt`/`xmlns:tt` attribute placement, child
-//! order); response decode is local-name tolerant. Mutating media
-//! operations (Set/Add/Remove/Create/Delete, multicast streaming control,
-//! `SetSynchronizationPoint`) are out of this port's scope — the ver10
-//! write path is owned by the device half, and Media2 carries the modern
-//! write flavor (see [`crate::client::media2`]).
+//! order); response decode is local-name tolerant. This includes the
+//! mutating media operations (Set/Add/Remove/Create/Delete configuration
+//! families, profile management, OSD CRUD, multicast streaming control,
+//! `SetSynchronizationPoint`) — the Go package's full ver10 surface.
 
 use crate::types::xml_escape;
 use crate::types::TextAccumulator;
@@ -537,6 +536,36 @@ pub struct OsdConfigurationOptions {
     pub maximum_number_of_osds: i64,
 }
 
+/// Media service capabilities (`trt:Capabilities` attributes and nested
+/// capability blocks).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MediaServiceCapabilities {
+    pub snapshot_uri: bool,
+    pub rotation: bool,
+    pub video_source_mode: bool,
+    pub osd: bool,
+    pub temporary_osd_text: bool,
+    pub exi_compression: bool,
+    pub maximum_number_of_profiles: i64,
+    pub rtp_multicast: bool,
+    pub rtp_tcp: bool,
+    pub rtp_rtsp_tcp: bool,
+}
+
+/// A video analytics configuration (the Go twin's simplified shape:
+/// token/name/use-count plus the analytics/rule-engine blocks when the
+/// device includes them in write requests).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VideoAnalyticsConfiguration {
+    pub token: String,
+    pub name: String,
+    pub use_count: i64,
+}
+
+/// Video analytics configuration options (empty in the Go twin's model).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VideoAnalyticsConfigurationOptions {}
+
 /// A resolved media URI (stream or snapshot). The Go twin's `Timeout`
 /// field is never populated by its read methods, so it is not carried.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -641,6 +670,262 @@ fn opt_tokens_op(op: &str, configuration_token: &str, profile_token: &str) -> St
     }
     body.push_str(&format!("</trt:{op}>"));
     body
+}
+
+/// An operation carrying two ordered token children (Add*Configuration:
+/// `ProfileToken` then `ConfigurationToken`; SetVideoSourceMode:
+/// `VideoSourceToken` then `ModeToken`).
+fn two_token_op(op: &str, first: &str, first_val: &str, second: &str, second_val: &str) -> String {
+    format!(
+        "<trt:{op} xmlns:trt=\"{TRT_NS}\"><trt:{first}>{}</trt:{first}>\
+         <trt:{second}>{}</trt:{second}></trt:{op}>",
+        xml_escape(first_val),
+        xml_escape(second_val)
+    )
+}
+
+/// `<tt:Multicast>` for the Set* audio/metadata configuration family —
+/// reproducing the Go structs' per-field `omitempty` semantics (zero
+/// Port/TTL and false AutoStart are omitted; Type is always emitted).
+fn multicast_set_xml(m: &MulticastConfiguration) -> String {
+    let mut out = String::from("<tt:Multicast>");
+    if let Some(addr) = &m.address {
+        out.push_str("<tt:Address>");
+        out.push_str(&format!("<tt:Type>{}</tt:Type>", xml_escape(&addr.kind)));
+        if !addr.ipv4_address.is_empty() {
+            out.push_str(&format!(
+                "<tt:IPv4Address>{}</tt:IPv4Address>",
+                xml_escape(&addr.ipv4_address)
+            ));
+        }
+        if !addr.ipv6_address.is_empty() {
+            out.push_str(&format!(
+                "<tt:IPv6Address>{}</tt:IPv6Address>",
+                xml_escape(&addr.ipv6_address)
+            ));
+        }
+        out.push_str("</tt:Address>");
+    }
+    if m.port != 0 {
+        out.push_str(&format!("<tt:Port>{}</tt:Port>", m.port));
+    }
+    if m.ttl != 0 {
+        out.push_str(&format!("<tt:TTL>{}</tt:TTL>", m.ttl));
+    }
+    if m.auto_start {
+        out.push_str("<tt:AutoStart>true</tt:AutoStart>");
+    }
+    out.push_str("</tt:Multicast>");
+    out
+}
+
+fn set_profile_request(profile: &Profile) -> String {
+    format!(
+        "<trt:SetProfile xmlns:trt=\"{TRT_NS}\" xmlns:tt=\"{TT_NS}\">\
+         <trt:Profile token=\"{}\"><tt:Name>{}</tt:Name></trt:Profile></trt:SetProfile>",
+        xml_escape(&profile.token),
+        xml_escape(&profile.name)
+    )
+}
+
+fn set_config_force_op(op: &str, config_inner: &str, force_persistence: bool) -> String {
+    format!(
+        "<trt:{op} xmlns:trt=\"{TRT_NS}\" xmlns:tt=\"{TT_NS}\">{config_inner}\
+         <trt:ForcePersistence>{force_persistence}</trt:ForcePersistence></trt:{op}>"
+    )
+}
+
+fn set_video_encoder_configuration_request(
+    c: &VideoEncoderConfiguration,
+    force_persistence: bool,
+) -> String {
+    let mut inner = format!(
+        "<trt:Configuration token=\"{}\"><tt:Name>{}</tt:Name>\
+         <tt:UseCount>{}</tt:UseCount><tt:Encoding>{}</tt:Encoding>",
+        xml_escape(&c.token),
+        xml_escape(&c.name),
+        c.use_count,
+        xml_escape(&c.encoding)
+    );
+    if let Some(r) = &c.resolution {
+        inner.push_str(&format!(
+            "<tt:Resolution><tt:Width>{}</tt:Width><tt:Height>{}</tt:Height></tt:Resolution>",
+            r.width, r.height
+        ));
+    }
+    if c.quality > 0.0 {
+        inner.push_str(&format!("<tt:Quality>{}</tt:Quality>", c.quality));
+    }
+    if let Some(rc) = &c.rate_control {
+        inner.push_str(&format!(
+            "<tt:RateControl><tt:FrameRateLimit>{}</tt:FrameRateLimit>\
+             <tt:EncodingInterval>{}</tt:EncodingInterval>\
+             <tt:BitrateLimit>{}</tt:BitrateLimit></tt:RateControl>",
+            rc.frame_rate_limit, rc.encoding_interval, rc.bitrate_limit
+        ));
+    }
+    inner.push_str("</trt:Configuration>");
+    set_config_force_op("SetVideoEncoderConfiguration", &inner, force_persistence)
+}
+
+fn set_video_source_configuration_request(
+    c: &VideoSourceConfiguration,
+    force_persistence: bool,
+) -> String {
+    let mut inner = format!(
+        "<trt:Configuration token=\"{}\"><tt:Name>{}</tt:Name>\
+         <tt:UseCount>{}</tt:UseCount><tt:SourceToken>{}</tt:SourceToken>",
+        xml_escape(&c.token),
+        xml_escape(&c.name),
+        c.use_count,
+        xml_escape(&c.source_token)
+    );
+    if let Some(b) = &c.bounds {
+        inner.push_str(&format!(
+            "<tt:Bounds x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"></tt:Bounds>",
+            b.x, b.y, b.width, b.height
+        ));
+    }
+    inner.push_str("</trt:Configuration>");
+    set_config_force_op("SetVideoSourceConfiguration", &inner, force_persistence)
+}
+
+fn set_audio_encoder_configuration_request(
+    c: &AudioEncoderConfiguration,
+    force_persistence: bool,
+) -> String {
+    let mut inner = format!(
+        "<trt:Configuration token=\"{}\"><tt:Name>{}</tt:Name>\
+         <tt:UseCount>{}</tt:UseCount><tt:Encoding>{}</tt:Encoding>",
+        xml_escape(&c.token),
+        xml_escape(&c.name),
+        c.use_count,
+        xml_escape(&c.encoding)
+    );
+    if c.bitrate > 0 {
+        inner.push_str(&format!("<tt:Bitrate>{}</tt:Bitrate>", c.bitrate));
+    }
+    if c.sample_rate > 0 {
+        inner.push_str(&format!("<tt:SampleRate>{}</tt:SampleRate>", c.sample_rate));
+    }
+    if let Some(m) = &c.multicast {
+        inner.push_str(&multicast_set_xml(m));
+    }
+    inner.push_str("</trt:Configuration>");
+    set_config_force_op("SetAudioEncoderConfiguration", &inner, force_persistence)
+}
+
+fn set_audio_source_configuration_request(
+    c: &AudioSourceConfiguration,
+    force_persistence: bool,
+) -> String {
+    let inner = format!(
+        "<trt:Configuration token=\"{}\"><tt:Name>{}</tt:Name>\
+         <tt:UseCount>{}</tt:UseCount><tt:SourceToken>{}</tt:SourceToken></trt:Configuration>",
+        xml_escape(&c.token),
+        xml_escape(&c.name),
+        c.use_count,
+        xml_escape(&c.source_token)
+    );
+    set_config_force_op("SetAudioSourceConfiguration", &inner, force_persistence)
+}
+
+fn set_audio_output_configuration_request(
+    c: &AudioOutputConfiguration,
+    force_persistence: bool,
+) -> String {
+    let inner = format!(
+        "<trt:Configuration token=\"{}\"><tt:Name>{}</tt:Name>\
+         <tt:UseCount>{}</tt:UseCount><tt:OutputToken>{}</tt:OutputToken></trt:Configuration>",
+        xml_escape(&c.token),
+        xml_escape(&c.name),
+        c.use_count,
+        xml_escape(&c.output_token)
+    );
+    set_config_force_op("SetAudioOutputConfiguration", &inner, force_persistence)
+}
+
+fn set_audio_decoder_configuration_request(
+    c: &AudioDecoderConfiguration,
+    force_persistence: bool,
+) -> String {
+    let inner = format!(
+        "<trt:Configuration token=\"{}\"><tt:Name>{}</tt:Name>\
+         <tt:UseCount>{}</tt:UseCount></trt:Configuration>",
+        xml_escape(&c.token),
+        xml_escape(&c.name),
+        c.use_count
+    );
+    set_config_force_op("SetAudioDecoderConfiguration", &inner, force_persistence)
+}
+
+fn set_metadata_configuration_request(
+    c: &MetadataConfiguration,
+    force_persistence: bool,
+) -> String {
+    let mut inner = format!(
+        "<trt:Configuration token=\"{}\"><tt:Name>{}</tt:Name>\
+         <tt:UseCount>{}</tt:UseCount>",
+        xml_escape(&c.token),
+        xml_escape(&c.name),
+        c.use_count
+    );
+    if let Some(f) = &c.ptz_status {
+        inner.push_str(&format!(
+            "<tt:PTZStatus><tt:Status>{}</tt:Status><tt:Position>{}</tt:Position></tt:PTZStatus>",
+            f.status, f.position
+        ));
+    }
+    if c.events.is_some() {
+        inner.push_str("<tt:Events></tt:Events>");
+    }
+    if c.analytics {
+        inner.push_str("<tt:Analytics>true</tt:Analytics>");
+    }
+    if let Some(m) = &c.multicast {
+        inner.push_str(&multicast_set_xml(m));
+    }
+    inner.push_str("</trt:Configuration>");
+    set_config_force_op("SetMetadataConfiguration", &inner, force_persistence)
+}
+
+fn set_video_analytics_configuration_request(
+    c: &VideoAnalyticsConfiguration,
+    force_persistence: bool,
+) -> String {
+    let inner = format!(
+        "<trt:Configuration token=\"{}\"><tt:Name>{}</tt:Name>\
+         <tt:UseCount>{}</tt:UseCount></trt:Configuration>",
+        xml_escape(&c.token),
+        xml_escape(&c.name),
+        c.use_count
+    );
+    set_config_force_op("SetVideoAnalyticsConfiguration", &inner, force_persistence)
+}
+
+fn set_osd_request(osd: &OsdConfiguration) -> String {
+    format!(
+        "<trt:SetOSD xmlns:trt=\"{TRT_NS}\" xmlns:tt=\"{TT_NS}\">\
+         <trt:OSD token=\"{}\"></trt:OSD></trt:SetOSD>",
+        xml_escape(&osd.token)
+    )
+}
+
+fn create_osd_request(
+    video_source_configuration_token: &str,
+    osd: Option<&OsdConfiguration>,
+) -> String {
+    let token_attr = osd
+        .map(|o| o.token.as_str())
+        .filter(|t| !t.is_empty())
+        .map(|t| format!(" token=\"{}\"", xml_escape(t)))
+        .unwrap_or_default();
+    format!(
+        "<trt:CreateOSD xmlns:trt=\"{TRT_NS}\" xmlns:tt=\"{TT_NS}\">\
+         <trt:VideoSourceConfigurationToken>{}</trt:VideoSourceConfigurationToken>\
+         <trt:OSD{token_attr}></trt:OSD></trt:CreateOSD>",
+        xml_escape(video_source_configuration_token)
+    )
 }
 
 /// GetStreamUri: the StreamSetup block rides `trt:` while its payload
@@ -1960,6 +2245,617 @@ impl SoapClient {
             .await?;
         parse_options(&resp, "GetOSDOptionsResponse", map_osd_options)
     }
+
+    // --- profile management and service capabilities --------------------
+
+    /// Create a profile; an empty `token` lets the device assign one.
+    pub async fn create_profile(&self, name: &str, token: &str) -> Result<Profile, ClientError> {
+        let mut body = format!(
+            "<trt:CreateProfile xmlns:trt=\"{TRT_NS}\"><trt:Name>{}</trt:Name>",
+            xml_escape(name)
+        );
+        if !token.is_empty() {
+            body.push_str(&format!("<trt:Token>{}</trt:Token>", xml_escape(token)));
+        }
+        body.push_str("</trt:CreateProfile>");
+        let resp = self.device_call(&body).await?;
+        let root = parse_xml_tree(&resp)?;
+        let el = response_el(&root, "CreateProfileResponse")?;
+        Ok(el.find("Profile").map(map_profile).unwrap_or_default())
+    }
+
+    /// Delete a profile by token.
+    pub async fn delete_profile(&self, profile_token: &str) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "DeleteProfile",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Replace a profile's name (the Go twin's SetProfile carries only
+    /// token and name).
+    pub async fn set_profile(&self, profile: &Profile) -> Result<(), ClientError> {
+        self.device_call(&set_profile_request(profile)).await?;
+        Ok(())
+    }
+
+    /// Media service capabilities.
+    pub async fn get_media_service_capabilities(
+        &self,
+    ) -> Result<MediaServiceCapabilities, ClientError> {
+        let resp = self
+            .device_call(&empty_op("GetServiceCapabilities"))
+            .await?;
+        parse_media_service_capabilities(&resp)
+    }
+
+    // --- configuration attachment (Add/Remove) --------------------------
+
+    /// Attach a PTZ configuration to a profile.
+    pub async fn add_ptz_configuration(
+        &self,
+        profile_token: &str,
+        configuration_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&two_token_op(
+            "AddPTZConfiguration",
+            "ProfileToken",
+            profile_token,
+            "ConfigurationToken",
+            configuration_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Detach the PTZ configuration from a profile.
+    pub async fn remove_ptz_configuration(&self, profile_token: &str) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "RemovePTZConfiguration",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// PTZ configurations compatible with a profile.
+    pub async fn get_compatible_ptz_configurations(
+        &self,
+        profile_token: &str,
+    ) -> Result<Vec<PtzConfiguration>, ClientError> {
+        let resp = self
+            .device_call(&one_token_op(
+                "GetCompatiblePTZConfigurations",
+                "ProfileToken",
+                profile_token,
+            ))
+            .await?;
+        parse_list(
+            &resp,
+            "GetCompatiblePTZConfigurationsResponse",
+            "Configurations",
+            map_ptz_configuration,
+        )
+    }
+
+    /// Attach a video encoder configuration to a profile.
+    pub async fn add_video_encoder_configuration(
+        &self,
+        profile_token: &str,
+        configuration_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&two_token_op(
+            "AddVideoEncoderConfiguration",
+            "ProfileToken",
+            profile_token,
+            "ConfigurationToken",
+            configuration_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Detach the video encoder configuration from a profile.
+    pub async fn remove_video_encoder_configuration(
+        &self,
+        profile_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "RemoveVideoEncoderConfiguration",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Attach a video source configuration to a profile.
+    pub async fn add_video_source_configuration(
+        &self,
+        profile_token: &str,
+        configuration_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&two_token_op(
+            "AddVideoSourceConfiguration",
+            "ProfileToken",
+            profile_token,
+            "ConfigurationToken",
+            configuration_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Detach the video source configuration from a profile.
+    pub async fn remove_video_source_configuration(
+        &self,
+        profile_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "RemoveVideoSourceConfiguration",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Attach an audio source configuration to a profile.
+    pub async fn add_audio_source_configuration(
+        &self,
+        profile_token: &str,
+        configuration_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&two_token_op(
+            "AddAudioSourceConfiguration",
+            "ProfileToken",
+            profile_token,
+            "ConfigurationToken",
+            configuration_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Detach the audio source configuration from a profile.
+    pub async fn remove_audio_source_configuration(
+        &self,
+        profile_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "RemoveAudioSourceConfiguration",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Attach an audio encoder configuration to a profile.
+    pub async fn add_audio_encoder_configuration(
+        &self,
+        profile_token: &str,
+        configuration_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&two_token_op(
+            "AddAudioEncoderConfiguration",
+            "ProfileToken",
+            profile_token,
+            "ConfigurationToken",
+            configuration_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Detach the audio encoder configuration from a profile.
+    pub async fn remove_audio_encoder_configuration(
+        &self,
+        profile_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "RemoveAudioEncoderConfiguration",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Attach an audio output configuration to a profile.
+    pub async fn add_audio_output_configuration(
+        &self,
+        profile_token: &str,
+        configuration_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&two_token_op(
+            "AddAudioOutputConfiguration",
+            "ProfileToken",
+            profile_token,
+            "ConfigurationToken",
+            configuration_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Detach the audio output configuration from a profile.
+    pub async fn remove_audio_output_configuration(
+        &self,
+        profile_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "RemoveAudioOutputConfiguration",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Attach an audio decoder configuration to a profile.
+    pub async fn add_audio_decoder_configuration(
+        &self,
+        profile_token: &str,
+        configuration_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&two_token_op(
+            "AddAudioDecoderConfiguration",
+            "ProfileToken",
+            profile_token,
+            "ConfigurationToken",
+            configuration_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Detach the audio decoder configuration from a profile.
+    pub async fn remove_audio_decoder_configuration(
+        &self,
+        profile_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "RemoveAudioDecoderConfiguration",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Attach a metadata configuration to a profile.
+    pub async fn add_metadata_configuration(
+        &self,
+        profile_token: &str,
+        configuration_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&two_token_op(
+            "AddMetadataConfiguration",
+            "ProfileToken",
+            profile_token,
+            "ConfigurationToken",
+            configuration_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Detach the metadata configuration from a profile.
+    pub async fn remove_metadata_configuration(
+        &self,
+        profile_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "RemoveMetadataConfiguration",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Attach a video analytics configuration to a profile.
+    pub async fn add_video_analytics_configuration(
+        &self,
+        profile_token: &str,
+        configuration_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&two_token_op(
+            "AddVideoAnalyticsConfiguration",
+            "ProfileToken",
+            profile_token,
+            "ConfigurationToken",
+            configuration_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Detach the video analytics configuration from a profile.
+    pub async fn remove_video_analytics_configuration(
+        &self,
+        profile_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "RemoveVideoAnalyticsConfiguration",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    // --- configuration writes -------------------------------------------
+
+    /// Update a video encoder configuration.
+    pub async fn set_video_encoder_configuration(
+        &self,
+        config: &VideoEncoderConfiguration,
+        force_persistence: bool,
+    ) -> Result<(), ClientError> {
+        self.device_call(&set_video_encoder_configuration_request(
+            config,
+            force_persistence,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Update a video source configuration.
+    pub async fn set_video_source_configuration(
+        &self,
+        config: &VideoSourceConfiguration,
+        force_persistence: bool,
+    ) -> Result<(), ClientError> {
+        self.device_call(&set_video_source_configuration_request(
+            config,
+            force_persistence,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Update an audio encoder configuration.
+    pub async fn set_audio_encoder_configuration(
+        &self,
+        config: &AudioEncoderConfiguration,
+        force_persistence: bool,
+    ) -> Result<(), ClientError> {
+        self.device_call(&set_audio_encoder_configuration_request(
+            config,
+            force_persistence,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Update an audio source configuration.
+    pub async fn set_audio_source_configuration(
+        &self,
+        config: &AudioSourceConfiguration,
+        force_persistence: bool,
+    ) -> Result<(), ClientError> {
+        self.device_call(&set_audio_source_configuration_request(
+            config,
+            force_persistence,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Update an audio output configuration.
+    pub async fn set_audio_output_configuration(
+        &self,
+        config: &AudioOutputConfiguration,
+        force_persistence: bool,
+    ) -> Result<(), ClientError> {
+        self.device_call(&set_audio_output_configuration_request(
+            config,
+            force_persistence,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Update an audio decoder configuration.
+    pub async fn set_audio_decoder_configuration(
+        &self,
+        config: &AudioDecoderConfiguration,
+        force_persistence: bool,
+    ) -> Result<(), ClientError> {
+        self.device_call(&set_audio_decoder_configuration_request(
+            config,
+            force_persistence,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Update a metadata configuration.
+    pub async fn set_metadata_configuration(
+        &self,
+        config: &MetadataConfiguration,
+        force_persistence: bool,
+    ) -> Result<(), ClientError> {
+        self.device_call(&set_metadata_configuration_request(
+            config,
+            force_persistence,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Update a video analytics configuration.
+    pub async fn set_video_analytics_configuration(
+        &self,
+        config: &VideoAnalyticsConfiguration,
+        force_persistence: bool,
+    ) -> Result<(), ClientError> {
+        self.device_call(&set_video_analytics_configuration_request(
+            config,
+            force_persistence,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    // --- video analytics reads ------------------------------------------
+
+    /// All video analytics configurations.
+    pub async fn get_video_analytics_configurations(
+        &self,
+    ) -> Result<Vec<VideoAnalyticsConfiguration>, ClientError> {
+        let resp = self
+            .device_call(&empty_op("GetVideoAnalyticsConfigurations"))
+            .await?;
+        parse_list(
+            &resp,
+            "GetVideoAnalyticsConfigurationsResponse",
+            "Configurations",
+            map_video_analytics_configuration,
+        )
+    }
+
+    /// One video analytics configuration by token.
+    pub async fn get_video_analytics_configuration(
+        &self,
+        configuration_token: &str,
+    ) -> Result<VideoAnalyticsConfiguration, ClientError> {
+        let resp = self
+            .device_call(&one_token_op(
+                "GetVideoAnalyticsConfiguration",
+                "ConfigurationToken",
+                configuration_token,
+            ))
+            .await?;
+        parse_configuration(
+            &resp,
+            "GetVideoAnalyticsConfigurationResponse",
+            map_video_analytics_configuration,
+        )
+    }
+
+    /// Video analytics configurations compatible with a profile.
+    pub async fn get_compatible_video_analytics_configurations(
+        &self,
+        profile_token: &str,
+    ) -> Result<Vec<VideoAnalyticsConfiguration>, ClientError> {
+        let resp = self
+            .device_call(&one_token_op(
+                "GetCompatibleVideoAnalyticsConfigurations",
+                "ProfileToken",
+                profile_token,
+            ))
+            .await?;
+        parse_list(
+            &resp,
+            "GetCompatibleVideoAnalyticsConfigurationsResponse",
+            "Configurations",
+            map_video_analytics_configuration,
+        )
+    }
+
+    /// Video analytics options (the Go twin's empty options model).
+    pub async fn get_video_analytics_configuration_options(
+        &self,
+        configuration_token: &str,
+        profile_token: &str,
+    ) -> Result<VideoAnalyticsConfigurationOptions, ClientError> {
+        let _ = self
+            .device_call(&opt_tokens_op(
+                "GetVideoAnalyticsConfigurationOptions",
+                configuration_token,
+                profile_token,
+            ))
+            .await?;
+        Ok(VideoAnalyticsConfigurationOptions::default())
+    }
+
+    // --- OSD writes and stream/mode controls ----------------------------
+
+    /// Update an OSD configuration.
+    pub async fn set_osd(&self, osd: &OsdConfiguration) -> Result<(), ClientError> {
+        self.device_call(&set_osd_request(osd)).await?;
+        Ok(())
+    }
+
+    /// Create an OSD configuration on a video source configuration and
+    /// return the device-assigned token.
+    pub async fn create_osd(
+        &self,
+        video_source_configuration_token: &str,
+        osd: Option<&OsdConfiguration>,
+    ) -> Result<OsdConfiguration, ClientError> {
+        let resp = self
+            .device_call(&create_osd_request(video_source_configuration_token, osd))
+            .await?;
+        let root = parse_xml_tree(&resp)?;
+        let el = response_el(&root, "CreateOSDResponse")?;
+        Ok(el.find("OSD").map(map_osd).unwrap_or_default())
+    }
+
+    /// Delete an OSD configuration by token.
+    pub async fn delete_osd(&self, osd_token: &str) -> Result<(), ClientError> {
+        self.device_call(&one_token_op("DeleteOSD", "OSDToken", osd_token))
+            .await?;
+        Ok(())
+    }
+
+    /// Switch a video source to a different source mode.
+    pub async fn set_video_source_mode(
+        &self,
+        video_source_token: &str,
+        mode_token: &str,
+    ) -> Result<(), ClientError> {
+        self.device_call(&two_token_op(
+            "SetVideoSourceMode",
+            "VideoSourceToken",
+            video_source_token,
+            "ModeToken",
+            mode_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Ask the device to emit a key frame / synchronization point for a
+    /// profile.
+    pub async fn set_synchronization_point(&self, profile_token: &str) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "SetSynchronizationPoint",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Start multicast streaming for a profile.
+    pub async fn start_multicast_streaming(&self, profile_token: &str) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "StartMulticastStreaming",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Stop multicast streaming for a profile.
+    pub async fn stop_multicast_streaming(&self, profile_token: &str) -> Result<(), ClientError> {
+        self.device_call(&one_token_op(
+            "StopMulticastStreaming",
+            "ProfileToken",
+            profile_token,
+        ))
+        .await?;
+        Ok(())
+    }
 }
 
 // The small options mappers used by the closures above, hoisted so the
@@ -1999,6 +2895,47 @@ fn map_audio_output(el: &XmlElem) -> AudioOutput {
     AudioOutput {
         token: token_of(el),
     }
+}
+
+fn map_video_analytics_configuration(el: &XmlElem) -> VideoAnalyticsConfiguration {
+    VideoAnalyticsConfiguration {
+        token: token_of(el),
+        name: text(el, "Name"),
+        use_count: int(el, "UseCount"),
+    }
+}
+
+fn attr_bool(el: &XmlElem, name: &str) -> bool {
+    el.attr(name)
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false)
+}
+
+fn parse_media_service_capabilities(resp: &str) -> Result<MediaServiceCapabilities, ClientError> {
+    let root = parse_xml_tree(resp)?;
+    let el = response_el(&root, "GetServiceCapabilitiesResponse")?;
+    let mut out = MediaServiceCapabilities::default();
+    let Some(caps) = el.find("Capabilities") else {
+        return Ok(out);
+    };
+    out.snapshot_uri = attr_bool(caps, "SnapshotUri");
+    out.rotation = attr_bool(caps, "Rotation");
+    out.video_source_mode = attr_bool(caps, "VideoSourceMode");
+    out.osd = attr_bool(caps, "OSD");
+    out.temporary_osd_text = attr_bool(caps, "TemporaryOSDText");
+    out.exi_compression = attr_bool(caps, "EXICompression");
+    if let Some(p) = caps.find("ProfileCapabilities") {
+        out.maximum_number_of_profiles = p
+            .attr("MaximumNumberOfProfiles")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+    }
+    if let Some(s) = caps.find("StreamingCapabilities") {
+        out.rtp_multicast = attr_bool(s, "RTPMulticast");
+        out.rtp_tcp = attr_bool(s, "RTP_TCP");
+        out.rtp_rtsp_tcp = attr_bool(s, "RTP_RTSP_TCP");
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -2939,5 +3876,202 @@ mod tests {
         assert_eq!(main_tie_break(&mainish, &mainish), 0);
         assert!(sub_tie_break(&subish, &mainish) < 0);
         assert!(sub_tie_break(&mainish, &subish) > 0);
+    }
+
+    // --- ver10 write/config family (Go media parity) ---------------------
+
+    #[test]
+    fn write_request_goldens() {
+        assert_eq!(
+            two_token_op(
+                "AddVideoEncoderConfiguration",
+                "ProfileToken",
+                "prof-1",
+                "ConfigurationToken",
+                "vec-1"
+            ),
+            "<trt:AddVideoEncoderConfiguration xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\">\
+             <trt:ProfileToken>prof-1</trt:ProfileToken>\
+             <trt:ConfigurationToken>vec-1</trt:ConfigurationToken></trt:AddVideoEncoderConfiguration>"
+        );
+        assert_eq!(
+            set_profile_request(&Profile {
+                token: "prof-1".into(),
+                name: "Main".into(),
+                ..Default::default()
+            }),
+            "<trt:SetProfile xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" \
+             xmlns:tt=\"http://www.onvif.org/ver10/schema\">\
+             <trt:Profile token=\"prof-1\"><tt:Name>Main</tt:Name></trt:Profile></trt:SetProfile>"
+        );
+
+        let vec = VideoEncoderConfiguration {
+            token: "vec-1".into(),
+            name: "H264".into(),
+            use_count: 2,
+            encoding: "H264".into(),
+            quality: 5.0,
+            resolution: Some(VideoResolution {
+                width: 1280,
+                height: 720,
+            }),
+            rate_control: Some(VideoRateControl {
+                frame_rate_limit: 25,
+                encoding_interval: 1,
+                bitrate_limit: 4096,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            set_video_encoder_configuration_request(&vec, true),
+            "<trt:SetVideoEncoderConfiguration xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" \
+             xmlns:tt=\"http://www.onvif.org/ver10/schema\">\
+             <trt:Configuration token=\"vec-1\"><tt:Name>H264</tt:Name><tt:UseCount>2</tt:UseCount>\
+             <tt:Encoding>H264</tt:Encoding><tt:Resolution><tt:Width>1280</tt:Width>\
+             <tt:Height>720</tt:Height></tt:Resolution><tt:Quality>5</tt:Quality>\
+             <tt:RateControl><tt:FrameRateLimit>25</tt:FrameRateLimit>\
+             <tt:EncodingInterval>1</tt:EncodingInterval><tt:BitrateLimit>4096</tt:BitrateLimit>\
+             </tt:RateControl></trt:Configuration>\
+             <trt:ForcePersistence>true</trt:ForcePersistence></trt:SetVideoEncoderConfiguration>"
+        );
+
+        let vsc = VideoSourceConfiguration {
+            token: "vsc-1".into(),
+            name: "Src".into(),
+            use_count: 1,
+            source_token: "src-0".into(),
+            bounds: Some(IntRectangle {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1440,
+            }),
+        };
+        assert_eq!(
+            set_video_source_configuration_request(&vsc, false),
+            "<trt:SetVideoSourceConfiguration xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" \
+             xmlns:tt=\"http://www.onvif.org/ver10/schema\">\
+             <trt:Configuration token=\"vsc-1\"><tt:Name>Src</tt:Name><tt:UseCount>1</tt:UseCount>\
+             <tt:SourceToken>src-0</tt:SourceToken>\
+             <tt:Bounds x=\"0\" y=\"0\" width=\"2560\" height=\"1440\"></tt:Bounds>\
+             </trt:Configuration><trt:ForcePersistence>false</trt:ForcePersistence>\
+             </trt:SetVideoSourceConfiguration>"
+        );
+
+        let aec = AudioEncoderConfiguration {
+            token: "aec-1".into(),
+            name: "G711".into(),
+            use_count: 1,
+            encoding: "G711".into(),
+            bitrate: 64,
+            sample_rate: 8000,
+            multicast: Some(MulticastConfiguration {
+                address: Some(IpAddress {
+                    kind: "IPv4".into(),
+                    ipv4_address: "239.0.0.1".into(),
+                    ipv6_address: String::new(),
+                }),
+                port: 4000,
+                ttl: 1,
+                auto_start: true,
+            }),
+        };
+        assert_eq!(
+            set_audio_encoder_configuration_request(&aec, true),
+            "<trt:SetAudioEncoderConfiguration xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" \
+             xmlns:tt=\"http://www.onvif.org/ver10/schema\">\
+             <trt:Configuration token=\"aec-1\"><tt:Name>G711</tt:Name><tt:UseCount>1</tt:UseCount>\
+             <tt:Encoding>G711</tt:Encoding><tt:Bitrate>64</tt:Bitrate>\
+             <tt:SampleRate>8000</tt:SampleRate><tt:Multicast><tt:Address><tt:Type>IPv4</tt:Type>\
+             <tt:IPv4Address>239.0.0.1</tt:IPv4Address></tt:Address><tt:Port>4000</tt:Port>\
+             <tt:TTL>1</tt:TTL><tt:AutoStart>true</tt:AutoStart></tt:Multicast>\
+             </trt:Configuration><trt:ForcePersistence>true</trt:ForcePersistence>\
+             </trt:SetAudioEncoderConfiguration>"
+        );
+
+        let meta = MetadataConfiguration {
+            token: "meta-1".into(),
+            name: "Meta".into(),
+            use_count: 1,
+            ptz_status: Some(PtzFilter {
+                status: true,
+                position: false,
+            }),
+            events: Some(EventSubscription),
+            analytics: true,
+            multicast: None,
+        };
+        assert_eq!(
+            set_metadata_configuration_request(&meta, false),
+            "<trt:SetMetadataConfiguration xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" \
+             xmlns:tt=\"http://www.onvif.org/ver10/schema\">\
+             <trt:Configuration token=\"meta-1\"><tt:Name>Meta</tt:Name><tt:UseCount>1</tt:UseCount>\
+             <tt:PTZStatus><tt:Status>true</tt:Status><tt:Position>false</tt:Position></tt:PTZStatus>\
+             <tt:Events></tt:Events><tt:Analytics>true</tt:Analytics></trt:Configuration>\
+             <trt:ForcePersistence>false</trt:ForcePersistence></trt:SetMetadataConfiguration>"
+        );
+
+        assert_eq!(
+            set_osd_request(&OsdConfiguration {
+                token: "osd-1".into()
+            }),
+            "<trt:SetOSD xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" \
+             xmlns:tt=\"http://www.onvif.org/ver10/schema\">\
+             <trt:OSD token=\"osd-1\"></trt:OSD></trt:SetOSD>"
+        );
+        assert_eq!(
+            create_osd_request(
+                "vsc-1",
+                Some(&OsdConfiguration {
+                    token: "osd-1".into()
+                })
+            ),
+            "<trt:CreateOSD xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" \
+             xmlns:tt=\"http://www.onvif.org/ver10/schema\">\
+             <trt:VideoSourceConfigurationToken>vsc-1</trt:VideoSourceConfigurationToken>\
+             <trt:OSD token=\"osd-1\"></trt:OSD></trt:CreateOSD>"
+        );
+        assert_eq!(
+            create_osd_request("vsc-1", None),
+            "<trt:CreateOSD xmlns:trt=\"http://www.onvif.org/ver10/media/wsdl\" \
+             xmlns:tt=\"http://www.onvif.org/ver10/schema\">\
+             <trt:VideoSourceConfigurationToken>vsc-1</trt:VideoSourceConfigurationToken>\
+             <trt:OSD></trt:OSD></trt:CreateOSD>"
+        );
+    }
+
+    #[test]
+    fn decodes_media_service_capabilities() {
+        let doc = wrapped(
+            r#"<GetServiceCapabilitiesResponse><Capabilities SnapshotUri="true" Rotation="false" VideoSourceMode="true" OSD="true" TemporaryOSDText="false" EXICompression="true"><ProfileCapabilities MaximumNumberOfProfiles="8"/><StreamingCapabilities RTPMulticast="true" RTP_TCP="true" RTP_RTSP_TCP="false"/></Capabilities></GetServiceCapabilitiesResponse>"#,
+        );
+        let caps = parse_media_service_capabilities(&doc).unwrap();
+        assert!(caps.snapshot_uri);
+        assert!(!caps.rotation);
+        assert!(caps.video_source_mode);
+        assert!(caps.osd);
+        assert!(!caps.temporary_osd_text);
+        assert!(caps.exi_compression);
+        assert_eq!(caps.maximum_number_of_profiles, 8);
+        assert!(caps.rtp_multicast);
+        assert!(caps.rtp_tcp);
+        assert!(!caps.rtp_rtsp_tcp);
+    }
+
+    #[test]
+    fn decodes_video_analytics_configuration() {
+        let doc = wrapped(
+            r#"<GetVideoAnalyticsConfigurationResponse><Configuration token="va-1"><Name>Analytics</Name><UseCount>2</UseCount></Configuration></GetVideoAnalyticsConfigurationResponse>"#,
+        );
+        let cfg = parse_configuration(
+            &doc,
+            "GetVideoAnalyticsConfigurationResponse",
+            map_video_analytics_configuration,
+        )
+        .unwrap();
+        assert_eq!(
+            (cfg.token.as_str(), cfg.name.as_str(), cfg.use_count),
+            ("va-1", "Analytics", 2)
+        );
     }
 }

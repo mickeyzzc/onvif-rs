@@ -3,6 +3,7 @@
 //! capabilities, imaging presets 18.12).
 
 use super::device::{attr_get, esc, tail_is, walk_local, xml_bool, Step};
+use super::media::{find_desc, parse_xml_tree, FloatRange, XmlElem};
 use super::{ClientError, SoapClient};
 
 /// timg (imaging service; ver10 media/imaging lives in the media ns) and
@@ -116,6 +117,97 @@ pub struct ImagingPreset {
     pub token: String,
     pub name: String,
     pub type_: String,
+}
+
+/// Backlight compensation options.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BacklightCompensationOptions {
+    pub mode: Vec<String>,
+    pub level: Option<FloatRange>,
+}
+
+/// Exposure options (the Go twin's range fields; only present ranges are
+/// populated).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ExposureOptions {
+    pub mode: Vec<String>,
+    pub priority: Vec<String>,
+    pub min_exposure_time: Option<FloatRange>,
+    pub max_exposure_time: Option<FloatRange>,
+    pub min_gain: Option<FloatRange>,
+    pub max_gain: Option<FloatRange>,
+    pub min_iris: Option<FloatRange>,
+    pub max_iris: Option<FloatRange>,
+    pub exposure_time: Option<FloatRange>,
+    pub gain: Option<FloatRange>,
+    pub iris: Option<FloatRange>,
+}
+
+/// Focus options.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FocusOptions {
+    pub auto_focus_modes: Vec<String>,
+    pub default_speed: Option<FloatRange>,
+    pub near_limit: Option<FloatRange>,
+    pub far_limit: Option<FloatRange>,
+}
+
+/// Wide dynamic range options.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WideDynamicRangeOptions {
+    pub mode: Vec<String>,
+    pub level: Option<FloatRange>,
+}
+
+/// White balance options.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WhiteBalanceOptions {
+    pub mode: Vec<String>,
+    pub yr_gain: Option<FloatRange>,
+    pub yb_gain: Option<FloatRange>,
+}
+
+/// Imaging options (`GetOptions`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImagingOptions {
+    pub backlight_compensation: Option<BacklightCompensationOptions>,
+    pub brightness: Option<FloatRange>,
+    pub color_saturation: Option<FloatRange>,
+    pub contrast: Option<FloatRange>,
+    pub exposure: Option<ExposureOptions>,
+    pub focus: Option<FocusOptions>,
+    pub ir_cut_filter_modes: Vec<String>,
+    pub sharpness: Option<FloatRange>,
+    pub wide_dynamic_range: Option<WideDynamicRangeOptions>,
+    pub white_balance: Option<WhiteBalanceOptions>,
+}
+
+/// Absolute focus move options.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AbsoluteFocusOptions {
+    pub position: FloatRange,
+    pub speed: FloatRange,
+}
+
+/// Relative focus move options.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RelativeFocusOptions {
+    pub distance: FloatRange,
+    pub speed: FloatRange,
+}
+
+/// Continuous focus move options.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ContinuousFocusOptions {
+    pub speed: FloatRange,
+}
+
+/// Imaging move options (`GetMoveOptions`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MoveOptions {
+    pub absolute: Option<AbsoluteFocusOptions>,
+    pub relative: Option<RelativeFocusOptions>,
+    pub continuous: Option<ContinuousFocusOptions>,
 }
 
 fn timg_action(action: &str, inner: &str) -> String {
@@ -307,6 +399,34 @@ impl SoapClient {
         Ok(stabilized)
     }
 
+    /// The imaging options for a video source (`GetOptions`).
+    pub async fn imaging_get_options(
+        &self,
+        video_source_token: &str,
+    ) -> Result<ImagingOptions, ClientError> {
+        let inner = format!(
+            "<timg:VideoSourceToken>{}</timg:VideoSourceToken>",
+            esc(video_source_token)
+        );
+        let resp = self.device_call(&timg_action("GetOptions", &inner)).await?;
+        parse_imaging_options(&resp)
+    }
+
+    /// The focus move options for a video source (`GetMoveOptions`).
+    pub async fn imaging_get_move_options(
+        &self,
+        video_source_token: &str,
+    ) -> Result<MoveOptions, ClientError> {
+        let inner = format!(
+            "<timg:VideoSourceToken>{}</timg:VideoSourceToken>",
+            esc(video_source_token)
+        );
+        let resp = self
+            .device_call(&timg_action("GetMoveOptions", &inner))
+            .await?;
+        parse_move_options(&resp)
+    }
+
     /// The video source's imaging presets (18.12).
     pub async fn imaging_get_presets(
         &self,
@@ -461,6 +581,121 @@ fn parse_imaging_status(resp: &str) -> Result<ImagingStatus, ClientError> {
     Ok(st)
 }
 
+fn range_from_el(el: &XmlElem) -> FloatRange {
+    FloatRange {
+        min: el
+            .child_text("Min")
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0.0),
+        max: el
+            .child_text("Max")
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0.0),
+    }
+}
+
+fn opt_range(el: &XmlElem, name: &str) -> Option<FloatRange> {
+    el.find(name).map(range_from_el)
+}
+
+fn range_or_default(el: &XmlElem, name: &str) -> FloatRange {
+    el.find(name).map(range_from_el).unwrap_or_default()
+}
+
+fn string_children(el: &XmlElem, name: &str) -> Vec<String> {
+    el.find_all(name).iter().map(|c| c.text.clone()).collect()
+}
+
+fn parse_imaging_options(resp: &str) -> Result<ImagingOptions, ClientError> {
+    let root = parse_xml_tree(resp)?;
+    let response = find_desc(&root, "GetOptionsResponse").ok_or_else(|| {
+        ClientError::Parse("expected <GetOptionsResponse> response element".into())
+    })?;
+    let Some(el) = response.find("ImagingOptions") else {
+        return Ok(ImagingOptions::default());
+    };
+    let mut out = ImagingOptions {
+        brightness: opt_range(el, "Brightness"),
+        color_saturation: opt_range(el, "ColorSaturation"),
+        contrast: opt_range(el, "Contrast"),
+        sharpness: opt_range(el, "Sharpness"),
+        ir_cut_filter_modes: string_children(el, "IrCutFilterModes"),
+        ..ImagingOptions::default()
+    };
+    if let Some(blc) = el.find("BacklightCompensation") {
+        out.backlight_compensation = Some(BacklightCompensationOptions {
+            mode: string_children(blc, "Mode"),
+            level: opt_range(blc, "Level"),
+        });
+    }
+    if let Some(exp) = el.find("Exposure") {
+        out.exposure = Some(ExposureOptions {
+            mode: string_children(exp, "Mode"),
+            priority: string_children(exp, "Priority"),
+            min_exposure_time: opt_range(exp, "MinExposureTime"),
+            max_exposure_time: opt_range(exp, "MaxExposureTime"),
+            min_gain: opt_range(exp, "MinGain"),
+            max_gain: opt_range(exp, "MaxGain"),
+            min_iris: opt_range(exp, "MinIris"),
+            max_iris: opt_range(exp, "MaxIris"),
+            exposure_time: opt_range(exp, "ExposureTime"),
+            gain: opt_range(exp, "Gain"),
+            iris: opt_range(exp, "Iris"),
+        });
+    }
+    if let Some(focus) = el.find("Focus") {
+        out.focus = Some(FocusOptions {
+            auto_focus_modes: string_children(focus, "AutoFocusModes"),
+            default_speed: opt_range(focus, "DefaultSpeed"),
+            near_limit: opt_range(focus, "NearLimit"),
+            far_limit: opt_range(focus, "FarLimit"),
+        });
+    }
+    if let Some(wdr) = el.find("WideDynamicRange") {
+        out.wide_dynamic_range = Some(WideDynamicRangeOptions {
+            mode: string_children(wdr, "Mode"),
+            level: opt_range(wdr, "Level"),
+        });
+    }
+    if let Some(wb) = el.find("WhiteBalance") {
+        out.white_balance = Some(WhiteBalanceOptions {
+            mode: string_children(wb, "Mode"),
+            yr_gain: opt_range(wb, "YrGain"),
+            yb_gain: opt_range(wb, "YbGain"),
+        });
+    }
+    Ok(out)
+}
+
+fn parse_move_options(resp: &str) -> Result<MoveOptions, ClientError> {
+    let root = parse_xml_tree(resp)?;
+    let response = find_desc(&root, "GetMoveOptionsResponse").ok_or_else(|| {
+        ClientError::Parse("expected <GetMoveOptionsResponse> response element".into())
+    })?;
+    let Some(el) = response.find("MoveOptions") else {
+        return Ok(MoveOptions::default());
+    };
+    let mut out = MoveOptions::default();
+    if let Some(abs) = el.find("Absolute") {
+        out.absolute = Some(AbsoluteFocusOptions {
+            position: range_or_default(abs, "Position"),
+            speed: range_or_default(abs, "Speed"),
+        });
+    }
+    if let Some(rel) = el.find("Relative") {
+        out.relative = Some(RelativeFocusOptions {
+            distance: range_or_default(rel, "Distance"),
+            speed: range_or_default(rel, "Speed"),
+        });
+    }
+    if let Some(cont) = el.find("Continuous") {
+        out.continuous = Some(ContinuousFocusOptions {
+            speed: range_or_default(cont, "Speed"),
+        });
+    }
+    Ok(out)
+}
+
 fn parse_imaging_presets(resp: &str) -> Result<Vec<ImagingPreset>, ClientError> {
     let mut out: Vec<ImagingPreset> = Vec::new();
     walk_local(resp, "GetPresetsResponse", |step| {
@@ -558,5 +793,124 @@ mod tests {
             parse_imaging_status(r#"<GetStatusResponse><Status>IDLE</Status></GetStatusResponse>"#)
                 .unwrap();
         assert_eq!(st.focus_status, "IDLE");
+    }
+
+    #[test]
+    fn decodes_imaging_options() {
+        let resp = r#"<GetOptionsResponse><ImagingOptions>
+            <BacklightCompensation><Mode>ON</Mode><Mode>OFF</Mode><Level><Min>0</Min><Max>10</Max></Level></BacklightCompensation>
+            <Brightness><Min>0</Min><Max>100</Max></Brightness>
+            <ColorSaturation><Min>0</Min><Max>100</Max></ColorSaturation>
+            <Contrast><Min>0</Min><Max>100</Max></Contrast>
+            <Exposure><Mode>AUTO</Mode><Mode>MANUAL</Mode><Priority>LowNoise</Priority>
+                <MinExposureTime><Min>1</Min><Max>1000</Max></MinExposureTime>
+                <MaxExposureTime><Min>10</Min><Max>10000</Max></MaxExposureTime>
+            </Exposure>
+            <Focus><AutoFocusModes>AUTO</AutoFocusModes><AutoFocusModes>MANUAL</AutoFocusModes>
+                <DefaultSpeed><Min>0</Min><Max>1</Max></DefaultSpeed></Focus>
+            <IrCutFilterModes>ON</IrCutFilterModes><IrCutFilterModes>OFF</IrCutFilterModes>
+            <Sharpness><Min>0</Min><Max>100</Max></Sharpness>
+            <WideDynamicRange><Mode>ON</Mode><Level><Min>1</Min><Max>5</Max></Level></WideDynamicRange>
+            <WhiteBalance><Mode>AUTO</Mode><YrGain><Min>0</Min><Max>2</Max></YrGain><YbGain><Min>0</Min><Max>2</Max></YbGain></WhiteBalance>
+        </ImagingOptions></GetOptionsResponse>"#;
+        let opts = parse_imaging_options(resp).unwrap();
+        let blc = opts.backlight_compensation.as_ref().unwrap();
+        assert_eq!(blc.mode, vec!["ON", "OFF"]);
+        assert_eq!(
+            blc.level,
+            Some(FloatRange {
+                min: 0.0,
+                max: 10.0
+            })
+        );
+        assert_eq!(
+            opts.brightness,
+            Some(FloatRange {
+                min: 0.0,
+                max: 100.0
+            })
+        );
+        assert_eq!(
+            opts.color_saturation,
+            Some(FloatRange {
+                min: 0.0,
+                max: 100.0
+            })
+        );
+        assert_eq!(
+            opts.contrast,
+            Some(FloatRange {
+                min: 0.0,
+                max: 100.0
+            })
+        );
+        assert_eq!(
+            opts.sharpness,
+            Some(FloatRange {
+                min: 0.0,
+                max: 100.0
+            })
+        );
+        assert_eq!(opts.ir_cut_filter_modes, vec!["ON", "OFF"]);
+        let exp = opts.exposure.as_ref().unwrap();
+        assert_eq!(exp.mode, vec!["AUTO", "MANUAL"]);
+        assert_eq!(exp.priority, vec!["LowNoise"]);
+        assert_eq!(
+            exp.min_exposure_time,
+            Some(FloatRange {
+                min: 1.0,
+                max: 1000.0
+            })
+        );
+        assert_eq!(
+            exp.max_exposure_time,
+            Some(FloatRange {
+                min: 10.0,
+                max: 10000.0
+            })
+        );
+        let focus = opts.focus.as_ref().unwrap();
+        assert_eq!(focus.auto_focus_modes, vec!["AUTO", "MANUAL"]);
+        assert_eq!(focus.default_speed, Some(FloatRange { min: 0.0, max: 1.0 }));
+        let wdr = opts.wide_dynamic_range.as_ref().unwrap();
+        assert_eq!(wdr.mode, vec!["ON"]);
+        assert_eq!(wdr.level, Some(FloatRange { min: 1.0, max: 5.0 }));
+        let wb = opts.white_balance.as_ref().unwrap();
+        assert_eq!(wb.mode, vec!["AUTO"]);
+        assert_eq!(wb.yr_gain, Some(FloatRange { min: 0.0, max: 2.0 }));
+        assert_eq!(wb.yb_gain, Some(FloatRange { min: 0.0, max: 2.0 }));
+    }
+
+    #[test]
+    fn decodes_move_options() {
+        let resp = r#"<GetMoveOptionsResponse><MoveOptions>
+            <Absolute><Position><Min>0</Min><Max>1</Max></Position><Speed><Min>0.1</Min><Max>0.9</Max></Speed></Absolute>
+            <Relative><Distance><Min>-1</Min><Max>1</Max></Distance><Speed><Min>0.1</Min><Max>0.9</Max></Speed></Relative>
+            <Continuous><Speed><Min>0.1</Min><Max>0.9</Max></Speed></Continuous>
+        </MoveOptions></GetMoveOptionsResponse>"#;
+        let opts = parse_move_options(resp).unwrap();
+        assert_eq!(
+            opts.absolute,
+            Some(AbsoluteFocusOptions {
+                position: FloatRange { min: 0.0, max: 1.0 },
+                speed: FloatRange { min: 0.1, max: 0.9 },
+            })
+        );
+        assert_eq!(
+            opts.relative,
+            Some(RelativeFocusOptions {
+                distance: FloatRange {
+                    min: -1.0,
+                    max: 1.0
+                },
+                speed: FloatRange { min: 0.1, max: 0.9 },
+            })
+        );
+        assert_eq!(
+            opts.continuous,
+            Some(ContinuousFocusOptions {
+                speed: FloatRange { min: 0.1, max: 0.9 },
+            })
+        );
     }
 }
