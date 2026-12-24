@@ -1,8 +1,11 @@
 //! PTZ client family — the port of the onvif-go `ptz` package (movement,
-//! status, presets, home position, configurations, nodes, auxiliary
-//! commands, service capabilities).
+//! status, presets, preset tours, home position, configurations, nodes,
+//! auxiliary commands, service capabilities).
+
+use std::time::Duration;
 
 use super::device::{attr_get, esc, tail_is, walk_local, xml_bool, xml_int, Step};
+use super::media::{find_desc, parse_xml_tree, FloatRange, IntRange, XmlElem};
 use super::{ClientError, SoapClient};
 
 /// tptz (PTZ service) and tt (schema) namespaces.
@@ -93,6 +96,142 @@ pub struct PtzNode {
     pub auxiliary: bool,
     pub supported_pantilt_spaces: Vec<String>,
     pub supported_zoom_spaces: Vec<String>,
+    /// Optional PresetTour capability (`tt:PTZPresetTourSupported`); `None`
+    /// means the node does not advertise preset tours.
+    pub supported_preset_tour: Option<PtzPresetTourSupported>,
+}
+
+/// Optional PresetTour capability of a PTZ node.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PtzPresetTourSupported {
+    pub maximum_number_of_preset_tours: i32,
+    pub operations: Vec<PresetTourOperation>,
+}
+
+/// Read-only state of a preset tour (`tt:PTZPresetTourState`).
+pub type PresetTourState = String;
+
+pub const PRESET_TOUR_STATE_IDLE: &str = "Idle";
+pub const PRESET_TOUR_STATE_TOURING: &str = "Touring";
+pub const PRESET_TOUR_STATE_PAUSED: &str = "Paused";
+pub const PRESET_TOUR_STATE_EXTENDED: &str = "Extended";
+
+/// Travel direction of a preset tour (`tt:PTZPresetTourDirection`).
+pub type PresetTourDirection = String;
+
+pub const PRESET_TOUR_DIRECTION_FORWARD: &str = "Forward";
+pub const PRESET_TOUR_DIRECTION_BACKWARD: &str = "Backward";
+pub const PRESET_TOUR_DIRECTION_EXTENDED: &str = "Extended";
+
+/// Action sent to OperatePresetTour (`tt:PTZPresetTourOperation`).
+pub type PresetTourOperation = String;
+
+pub const PRESET_TOUR_OPERATION_START: &str = "Start";
+pub const PRESET_TOUR_OPERATION_STOP: &str = "Stop";
+pub const PRESET_TOUR_OPERATION_PAUSE: &str = "Pause";
+pub const PRESET_TOUR_OPERATION_EXTENDED: &str = "Extended";
+/// Alias for Start: the schema has no Resume value, so resuming a paused
+/// tour sends Start on the wire.
+pub const PRESET_TOUR_OPERATION_RESUME: &str = PRESET_TOUR_OPERATION_START;
+
+/// One `tt:PresetTour` — a list of tour spots plus the read-only status
+/// reported by the device.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PresetTour {
+    pub token: String,
+    pub name: String,
+    pub status: PresetTourStatus,
+    pub auto_start: bool,
+    pub starting_condition: PresetTourStartingCondition,
+    pub tour_spots: Vec<PresetTourSpot>,
+}
+
+/// Read-only runtime state of a preset tour.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PresetTourStatus {
+    pub state: PresetTourState,
+    pub current_tour_spot: Option<PresetTourSpot>,
+}
+
+/// How a tour repeats and in which direction it advances.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PresetTourStartingCondition {
+    pub recurring_time: Option<i32>,
+    pub recurring_duration: Duration,
+    pub direction: PresetTourDirection,
+    pub random_preset_order: bool,
+}
+
+/// One stop of a preset tour: a preset token, the home position or an
+/// explicit PTZ vector, plus optional speed and stay time.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PresetTourSpot {
+    pub preset_detail: PresetTourPresetDetail,
+    pub speed: Option<PtzSpeed>,
+    pub stay_time: Duration,
+}
+
+/// The `tt:PTZPresetTourPresetDetail` choice. Set exactly one of
+/// `preset_token`, `home` or `ptz_position`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PresetTourPresetDetail {
+    pub preset_token: String,
+    pub home: Option<bool>,
+    pub ptz_position: Option<PtzVector>,
+}
+
+/// Inclusive min/max xs:duration (`tt:DurationRange`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DurationRange {
+    pub min: Duration,
+    pub max: Duration,
+}
+
+/// Supported preset-tour options (GetPresetTourOptions).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PresetTourOptions {
+    pub auto_start: bool,
+    pub starting_condition: PresetTourStartingConditionOptions,
+    pub tour_spot: PresetTourSpotOptions,
+}
+
+/// Supported starting-condition options of a preset tour.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PresetTourStartingConditionOptions {
+    pub recurring_time: Option<IntRange>,
+    pub recurring_duration: Option<DurationRange>,
+    pub directions: Vec<PresetTourDirection>,
+}
+
+/// Supported tour-spot options.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PresetTourSpotOptions {
+    pub preset_detail: PresetTourPresetDetailOptions,
+    pub stay_time: Option<DurationRange>,
+}
+
+/// Supported spot location types.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PresetTourPresetDetailOptions {
+    pub preset_tokens: Vec<String>,
+    pub home: Option<bool>,
+    pub pan_tilt_position_space: Option<Space2DDescription>,
+    pub zoom_position_space: Option<Space1DDescription>,
+}
+
+/// A 2D coordinate space description (`tt:Space2DDescription`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Space2DDescription {
+    pub uri: String,
+    pub x_range: Option<FloatRange>,
+    pub y_range: Option<FloatRange>,
+}
+
+/// A 1D coordinate space description (`tt:Space1DDescription`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Space1DDescription {
+    pub uri: String,
+    pub x_range: Option<FloatRange>,
 }
 
 /// PTZ service capabilities.
@@ -157,6 +296,217 @@ fn tptz_action(action: &str) -> String {
 
 fn tptz_action_with(action: &str, inner: &str) -> String {
     format!("<tptz:{action} xmlns:tptz=\"{PTZ_NS}\" xmlns:tt=\"{TT_NS}\">{inner}</tptz:{action}>")
+}
+
+/// xs:duration renderer for PTZ fields — byte-identical with the Go twin's
+/// `ptz.formatXsDuration` (`PT1H`, `PT45S`, `PT0S`; sub-second truncates).
+fn format_ptz_duration(d: Duration) -> String {
+    if d.is_zero() {
+        return "PT0S".to_string();
+    }
+    let secs = d.as_secs();
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+
+    let mut out = String::from("PT");
+    if h > 0 {
+        out.push_str(&format!("{h}H"));
+    }
+    if m > 0 {
+        out.push_str(&format!("{m}M"));
+    }
+    if s > 0 || out.len() == 2 {
+        out.push_str(&format!("{s}S"));
+    }
+    out
+}
+
+/// Lenient xs:duration parser mirroring the Go twin's `ptz.parseXsDuration`
+/// (`PT[hH][mM][s[.f]S]` and `PnD`). Unparseable or negative input yields
+/// zero.
+fn parse_ptz_duration(s: &str) -> Duration {
+    let s = s.trim();
+    if s.is_empty() {
+        return Duration::ZERO;
+    }
+
+    let mut neg = false;
+    let mut rest = s;
+    if let Some(stripped) = rest.strip_prefix(['-', '+']) {
+        neg = rest.starts_with('-');
+        rest = stripped;
+    }
+
+    let mut total = Duration::ZERO;
+    if rest.len() >= 2 && rest.starts_with('P') {
+        if rest.as_bytes()[1] == b'T' {
+            rest = &rest[2..];
+        } else {
+            // PnD: days only (Go twin returns immediately here).
+            if let Some(end) = rest.find('D') {
+                if end > 1 {
+                    if let Ok(days) = rest[1..end].parse::<u64>() {
+                        total = Duration::from_secs(days.saturating_mul(86_400));
+                    }
+                }
+            }
+            return if neg { Duration::ZERO } else { total };
+        }
+    }
+
+    let mut num = String::new();
+    let flush = |num: &mut String, total: &mut Duration, unit_secs: f64| {
+        if num.is_empty() {
+            return;
+        }
+        if let Ok(v) = num.parse::<f64>() {
+            let secs = v * unit_secs;
+            if secs.is_finite() && secs > 0.0 {
+                *total = total.saturating_add(Duration::from_secs_f64(secs));
+            }
+        }
+        num.clear();
+    };
+
+    for c in rest.chars() {
+        match c {
+            '0'..='9' | '.' => num.push(c),
+            'H' => flush(&mut num, &mut total, 3600.0),
+            'M' => flush(&mut num, &mut total, 60.0),
+            'S' => flush(&mut num, &mut total, 1.0),
+            'D' => flush(&mut num, &mut total, 86_400.0),
+            _ => {}
+        }
+    }
+
+    if neg {
+        Duration::ZERO
+    } else {
+        total
+    }
+}
+
+/// `tt:`-prefixed PanTilt/Zoom children for a PTZ vector (the schema-typed
+/// children of `tt:PTZPosition`, `tt:Speed` and `tt:PTZPosition`).
+fn ptz_vector_children_xml(v: &PtzVector) -> String {
+    let mut inner = String::new();
+    if let Some(pt) = &v.pan_tilt {
+        inner.push_str(&vector2d_xml("PanTilt", pt));
+    }
+    if let Some(z) = &v.zoom {
+        inner.push_str(&vector1d_xml("Zoom", z));
+    }
+    inner
+}
+
+fn preset_tour_preset_detail_xml(detail: &PresetTourPresetDetail) -> Result<String, ClientError> {
+    let set = usize::from(!detail.preset_token.is_empty())
+        + usize::from(detail.home.is_some())
+        + usize::from(detail.ptz_position.is_some());
+    if set != 1 {
+        return Err(ClientError::InvalidArgument(format!(
+            "preset detail must set exactly one of PresetToken, Home or PTZPosition (got {set})"
+        )));
+    }
+
+    let mut out = String::new();
+    if !detail.preset_token.is_empty() {
+        out.push_str(&format!(
+            "<tt:PresetToken>{}</tt:PresetToken>",
+            esc(&detail.preset_token)
+        ));
+    } else if let Some(home) = detail.home {
+        out.push_str(&format!("<tt:Home>{home}</tt:Home>"));
+    } else if let Some(pos) = &detail.ptz_position {
+        out.push_str(&format!(
+            "<tt:PTZPosition>{}</tt:PTZPosition>",
+            ptz_vector_children_xml(pos)
+        ));
+    }
+    Ok(out)
+}
+
+/// Encode `tt:PresetTour` per `ModifyPresetTour` schema namespaces,
+/// validating the token and each spot's preset-detail choice before any
+/// wire exchange.
+fn preset_tour_xml(tour: &PresetTour) -> Result<String, ClientError> {
+    if tour.token.is_empty() {
+        return Err(ClientError::InvalidArgument(
+            "ModifyPresetTour: tour token is required".into(),
+        ));
+    }
+
+    let mut inner = String::new();
+    if !tour.name.is_empty() {
+        inner.push_str(&format!("<tt:Name>{}</tt:Name>", esc(&tour.name)));
+    }
+
+    // Status is read-only; the schema still requires the element, so an
+    // unset state is sent as Idle rather than an empty enum value.
+    let state = if tour.status.state.is_empty() {
+        PRESET_TOUR_STATE_IDLE
+    } else {
+        tour.status.state.as_str()
+    };
+    inner.push_str(&format!(
+        "<tt:Status><tt:State>{}</tt:State></tt:Status>",
+        esc(state)
+    ));
+    inner.push_str(&format!("<tt:AutoStart>{}</tt:AutoStart>", tour.auto_start));
+
+    let random_attr = if tour.starting_condition.random_preset_order {
+        " RandomPresetOrder=\"true\""
+    } else {
+        ""
+    };
+    let mut cond = String::new();
+    if let Some(rt) = tour.starting_condition.recurring_time {
+        cond.push_str(&format!("<tt:RecurringTime>{rt}</tt:RecurringTime>"));
+    }
+    if !tour.starting_condition.recurring_duration.is_zero() {
+        cond.push_str(&format!(
+            "<tt:RecurringDuration>{}</tt:RecurringDuration>",
+            format_ptz_duration(tour.starting_condition.recurring_duration)
+        ));
+    }
+    if !tour.starting_condition.direction.is_empty() {
+        cond.push_str(&format!(
+            "<tt:Direction>{}</tt:Direction>",
+            esc(&tour.starting_condition.direction)
+        ));
+    }
+    inner.push_str(&format!(
+        "<tt:StartingCondition{random_attr}>{cond}</tt:StartingCondition>"
+    ));
+
+    for (i, spot) in tour.tour_spots.iter().enumerate() {
+        let detail = preset_tour_preset_detail_xml(&spot.preset_detail).map_err(|e| match e {
+            ClientError::InvalidArgument(msg) => {
+                ClientError::InvalidArgument(format!("ModifyPresetTour: spot {i}: {msg}"))
+            }
+            other => other,
+        })?;
+        let mut spot_xml = format!("<tt:PresetDetail>{detail}</tt:PresetDetail>");
+        if let Some(speed) = &spot.speed {
+            spot_xml.push_str(&format!(
+                "<tt:Speed>{}</tt:Speed>",
+                ptz_vector_children_xml(speed)
+            ));
+        }
+        if !spot.stay_time.is_zero() {
+            spot_xml.push_str(&format!(
+                "<tt:StayTime>{}</tt:StayTime>",
+                format_ptz_duration(spot.stay_time)
+            ));
+        }
+        inner.push_str(&format!("<tt:TourSpot>{spot_xml}</tt:TourSpot>"));
+    }
+
+    Ok(format!(
+        "<tptz:PresetTour token=\"{}\">{inner}</tptz:PresetTour>",
+        esc(&tour.token)
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -367,6 +717,134 @@ impl SoapClient {
             esc(profile_token)
         );
         self.device_call(&tptz_action_with("SetHomePosition", &inner))
+            .await?;
+        Ok(())
+    }
+
+    /// List the preset tours configured for a media profile. Devices
+    /// without PresetTour support answer with a SOAP fault; callers should
+    /// fall back to preset-recall orchestration.
+    pub async fn ptz_get_preset_tours(
+        &self,
+        profile_token: &str,
+    ) -> Result<Vec<PresetTour>, ClientError> {
+        let inner = format!(
+            "<tptz:ProfileToken>{}</tptz:ProfileToken>",
+            esc(profile_token)
+        );
+        let resp = self
+            .device_call(&tptz_action_with("GetPresetTours", &inner))
+            .await?;
+        parse_preset_tours(&resp)
+    }
+
+    /// One preset tour including its runtime status.
+    pub async fn ptz_get_preset_tour(
+        &self,
+        profile_token: &str,
+        tour_token: &str,
+    ) -> Result<PresetTour, ClientError> {
+        let inner = format!(
+            "<tptz:ProfileToken>{}</tptz:ProfileToken><tptz:PresetTourToken>{}</tptz:PresetTourToken>",
+            esc(profile_token),
+            esc(tour_token)
+        );
+        let resp = self
+            .device_call(&tptz_action_with("GetPresetTour", &inner))
+            .await?;
+        parse_preset_tour(&resp)
+    }
+
+    /// Supported preset-tour options for a profile. An empty `tour_token`
+    /// queries defaults for a new tour (the element is omitted).
+    pub async fn ptz_get_preset_tour_options(
+        &self,
+        profile_token: &str,
+        tour_token: &str,
+    ) -> Result<PresetTourOptions, ClientError> {
+        let mut inner = format!(
+            "<tptz:ProfileToken>{}</tptz:ProfileToken>",
+            esc(profile_token)
+        );
+        if !tour_token.is_empty() {
+            inner.push_str(&format!(
+                "<tptz:PresetTourToken>{}</tptz:PresetTourToken>",
+                esc(tour_token)
+            ));
+        }
+        let resp = self
+            .device_call(&tptz_action_with("GetPresetTourOptions", &inner))
+            .await?;
+        parse_preset_tour_options(&resp)
+    }
+
+    /// Create an empty preset tour on the profile and return its token.
+    pub async fn ptz_create_preset_tour(&self, profile_token: &str) -> Result<String, ClientError> {
+        let inner = format!(
+            "<tptz:ProfileToken>{}</tptz:ProfileToken>",
+            esc(profile_token)
+        );
+        let resp = self
+            .device_call(&tptz_action_with("CreatePresetTour", &inner))
+            .await?;
+        let root = parse_xml_tree(&resp)?;
+        let response = find_desc(&root, "CreatePresetTourResponse")
+            .ok_or_else(|| ClientError::Parse("no CreatePresetTourResponse in response".into()))?;
+        Ok(response.child_text("PresetTourToken").unwrap_or_default())
+    }
+
+    /// Replace a tour's name, starting condition and spots. The tour token
+    /// identifies the tour; status is read-only on the device.
+    pub async fn ptz_modify_preset_tour(
+        &self,
+        profile_token: &str,
+        tour: &PresetTour,
+    ) -> Result<(), ClientError> {
+        let tour_xml = preset_tour_xml(tour)?;
+        let inner = format!(
+            "<tptz:ProfileToken>{}</tptz:ProfileToken>{tour_xml}",
+            esc(profile_token)
+        );
+        self.device_call(&tptz_action_with("ModifyPresetTour", &inner))
+            .await?;
+        Ok(())
+    }
+
+    /// Start, stop or pause a preset tour.
+    pub async fn ptz_operate_preset_tour(
+        &self,
+        profile_token: &str,
+        tour_token: &str,
+        operation: &str,
+    ) -> Result<(), ClientError> {
+        if operation.is_empty() {
+            return Err(ClientError::InvalidArgument(
+                "OperatePresetTour: operation is required".into(),
+            ));
+        }
+        let inner = format!(
+            "<tptz:ProfileToken>{}</tptz:ProfileToken><tptz:PresetTourToken>{}</tptz:PresetTourToken><tptz:Operation>{}</tptz:Operation>",
+            esc(profile_token),
+            esc(tour_token),
+            esc(operation)
+        );
+        self.device_call(&tptz_action_with("OperatePresetTour", &inner))
+            .await?;
+        Ok(())
+    }
+
+    /// Delete a preset tour from the profile.
+    pub async fn ptz_remove_preset_tour(
+        &self,
+        profile_token: &str,
+        tour_token: &str,
+    ) -> Result<(), ClientError> {
+        let inner = format!(
+            "<tptz:ProfileToken>{}</tptz:ProfileToken><tptz:PresetTourToken>{}</tptz:PresetTourToken>",
+            esc(profile_token),
+            esc(tour_token)
+        );
+        self.device_call(&tptz_action_with("RemovePresetTour", &inner))
             .await?;
         Ok(())
     }
@@ -679,6 +1157,199 @@ fn parse_ptz_configurations_body(
     Ok(out)
 }
 
+fn parse_ptz_vector_el(el: &XmlElem) -> PtzVector {
+    let mut out = PtzVector::default();
+    if let Some(pt) = el.find("PanTilt") {
+        out.pan_tilt = Some(Vector2D {
+            x: pt.attr("x").map(xml_float).unwrap_or(0.0),
+            y: pt.attr("y").map(xml_float).unwrap_or(0.0),
+            space: pt.attr("space").unwrap_or("").to_string(),
+        });
+    }
+    if let Some(z) = el.find("Zoom") {
+        out.zoom = Some(Vector1D {
+            x: z.attr("x").map(xml_float).unwrap_or(0.0),
+            space: z.attr("space").unwrap_or("").to_string(),
+        });
+    }
+    out
+}
+
+fn parse_preset_tour_spot(el: &XmlElem) -> PresetTourSpot {
+    let preset_detail = el
+        .find("PresetDetail")
+        .map(|detail| PresetTourPresetDetail {
+            preset_token: detail.child_text("PresetToken").unwrap_or_default(),
+            home: detail.find("Home").map(|home| xml_bool(&home.text)),
+            ptz_position: detail.find("PTZPosition").map(parse_ptz_vector_el),
+        })
+        .unwrap_or_default();
+    PresetTourSpot {
+        preset_detail,
+        speed: el.find("Speed").map(parse_ptz_vector_el),
+        stay_time: el
+            .child_text("StayTime")
+            .map(|t| parse_ptz_duration(&t))
+            .unwrap_or_default(),
+    }
+}
+
+fn parse_preset_tour_el(el: &XmlElem) -> PresetTour {
+    let status = el
+        .find("Status")
+        .map(|st| PresetTourStatus {
+            state: st.child_text("State").unwrap_or_default(),
+            current_tour_spot: st.find("CurrentTourSpot").map(parse_preset_tour_spot),
+        })
+        .unwrap_or_default();
+    let starting_condition = el
+        .find("StartingCondition")
+        .map(|sc| PresetTourStartingCondition {
+            recurring_time: sc
+                .child_text("RecurringTime")
+                .and_then(|t| t.trim().parse::<i32>().ok()),
+            recurring_duration: sc
+                .child_text("RecurringDuration")
+                .map(|t| parse_ptz_duration(&t))
+                .unwrap_or_default(),
+            direction: sc.child_text("Direction").unwrap_or_default(),
+            random_preset_order: sc.attr("RandomPresetOrder").map(xml_bool).unwrap_or(false),
+        })
+        .unwrap_or_default();
+
+    PresetTour {
+        token: el.attr("token").unwrap_or("").to_string(),
+        name: el.child_text("Name").unwrap_or_default(),
+        status,
+        auto_start: el
+            .child_text("AutoStart")
+            .map(|t| xml_bool(&t))
+            .unwrap_or(false),
+        starting_condition,
+        tour_spots: el
+            .children
+            .iter()
+            .filter(|c| c.name == "TourSpot")
+            .map(parse_preset_tour_spot)
+            .collect(),
+    }
+}
+
+fn parse_preset_tours(resp: &str) -> Result<Vec<PresetTour>, ClientError> {
+    let root = parse_xml_tree(resp)?;
+    let response = find_desc(&root, "GetPresetToursResponse")
+        .ok_or_else(|| ClientError::Parse("no GetPresetToursResponse in response".into()))?;
+    Ok(response
+        .children
+        .iter()
+        .filter(|c| c.name == "PresetTour")
+        .map(parse_preset_tour_el)
+        .collect())
+}
+
+fn parse_preset_tour(resp: &str) -> Result<PresetTour, ClientError> {
+    let root = parse_xml_tree(resp)?;
+    let response = find_desc(&root, "GetPresetTourResponse")
+        .ok_or_else(|| ClientError::Parse("no GetPresetTourResponse in response".into()))?;
+    let tour = response
+        .find("PresetTour")
+        .ok_or_else(|| ClientError::Parse("no PresetTour in response".into()))?;
+    Ok(parse_preset_tour_el(tour))
+}
+
+fn parse_float_range(el: &XmlElem) -> FloatRange {
+    FloatRange {
+        min: el.child_text("Min").map(|t| xml_float(&t)).unwrap_or(0.0),
+        max: el.child_text("Max").map(|t| xml_float(&t)).unwrap_or(0.0),
+    }
+}
+
+fn parse_int_range(el: &XmlElem) -> IntRange {
+    IntRange {
+        min: el
+            .child_text("Min")
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0),
+        max: el
+            .child_text("Max")
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0),
+    }
+}
+
+fn parse_duration_range(el: &XmlElem) -> DurationRange {
+    DurationRange {
+        min: el
+            .child_text("Min")
+            .map(|t| parse_ptz_duration(&t))
+            .unwrap_or_default(),
+        max: el
+            .child_text("Max")
+            .map(|t| parse_ptz_duration(&t))
+            .unwrap_or_default(),
+    }
+}
+
+fn parse_space2d(el: &XmlElem) -> Space2DDescription {
+    Space2DDescription {
+        uri: el.child_text("URI").unwrap_or_default(),
+        x_range: el.find("XRange").map(parse_float_range),
+        y_range: el.find("YRange").map(parse_float_range),
+    }
+}
+
+fn parse_space1d(el: &XmlElem) -> Space1DDescription {
+    Space1DDescription {
+        uri: el.child_text("URI").unwrap_or_default(),
+        x_range: el.find("XRange").map(parse_float_range),
+    }
+}
+
+fn parse_preset_tour_options(resp: &str) -> Result<PresetTourOptions, ClientError> {
+    let root = parse_xml_tree(resp)?;
+    let response = find_desc(&root, "GetPresetTourOptionsResponse")
+        .ok_or_else(|| ClientError::Parse("no GetPresetTourOptionsResponse in response".into()))?;
+    let Some(options) = response.find("Options") else {
+        return Ok(PresetTourOptions::default());
+    };
+
+    let mut out = PresetTourOptions {
+        auto_start: options
+            .child_text("AutoStart")
+            .map(|t| xml_bool(&t))
+            .unwrap_or(false),
+        ..PresetTourOptions::default()
+    };
+    if let Some(sc) = options.find("StartingCondition") {
+        out.starting_condition.recurring_time = sc.find("RecurringTime").map(parse_int_range);
+        out.starting_condition.recurring_duration =
+            sc.find("RecurringDuration").map(parse_duration_range);
+        out.starting_condition.directions = sc
+            .children
+            .iter()
+            .filter(|c| c.name == "Direction")
+            .map(|c| c.text.clone())
+            .collect();
+    }
+    if let Some(ts) = options.find("TourSpot") {
+        if let Some(pd) = ts.find("PresetDetail") {
+            out.tour_spot.preset_detail.preset_tokens = pd
+                .children
+                .iter()
+                .filter(|c| c.name == "PresetToken")
+                .map(|c| c.text.clone())
+                .collect();
+            out.tour_spot.preset_detail.home = pd.find("Home").map(|c| xml_bool(&c.text));
+            out.tour_spot.preset_detail.pan_tilt_position_space =
+                pd.find("PanTiltPositionSpace").map(parse_space2d);
+            out.tour_spot.preset_detail.zoom_position_space =
+                pd.find("ZoomPositionSpace").map(parse_space1d);
+        }
+        out.tour_spot.stay_time = ts.find("StayTime").map(parse_duration_range);
+    }
+    Ok(out)
+}
+
 fn parse_ptz_nodes(resp: &str) -> Result<Vec<PtzNode>, ClientError> {
     let mut out: Vec<PtzNode> = Vec::new();
     let mut x_range: Vec<f64> = Vec::new();
@@ -704,6 +1375,13 @@ fn parse_ptz_nodes(resp: &str) -> Result<Vec<PtzNode>, ClientError> {
                     in_zoom_limits = true;
                     x_range.clear();
                 }
+                "SupportedPresetTour"
+                    if tail_is(path, &["PTZNode", "Extension", "SupportedPresetTour"]) =>
+                {
+                    if let Some(node) = out.last_mut() {
+                        node.supported_preset_tour = Some(PtzPresetTourSupported::default());
+                    }
+                }
                 _ => {}
             }
             Ok(())
@@ -721,6 +1399,16 @@ fn parse_ptz_nodes(resp: &str) -> Result<Vec<PtzNode>, ClientError> {
                 }
                 ("PTZNode", "HomeSupported") => node.home_supported = xml_bool(text),
                 ("PTZNode", "Auxiliary") => node.auxiliary = xml_bool(text),
+                ("SupportedPresetTour", "MaximumNumberOfPresetTours") => {
+                    if let Some(sup) = node.supported_preset_tour.as_mut() {
+                        sup.maximum_number_of_preset_tours = xml_int(text);
+                    }
+                }
+                ("SupportedPresetTour", "PTZPresetTourOperation") => {
+                    if let Some(sup) = node.supported_preset_tour.as_mut() {
+                        sup.operations.push(text.to_string());
+                    }
+                }
                 (_, "URI") if path.iter().any(|p| p == "PanTiltSpaces") => {
                     node.supported_pantilt_spaces.push(text.to_string())
                 }
@@ -866,5 +1554,330 @@ mod tests {
         assert_eq!(nodes[0].supported_pantilt_spaces, vec!["abs"]);
         assert_eq!(nodes[0].pan_tilt_limits, Some((-1.0, -0.5, 1.0, 0.5)));
         assert_eq!(nodes[0].zoom_limits, Some((0.0, 1.0)));
+    }
+
+    // -----------------------------------------------------------------------
+    // PresetTour (twin of onvif-go #190)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn preset_tour_duration_round_trips() {
+        assert_eq!(format_ptz_duration(Duration::ZERO), "PT0S");
+        assert_eq!(format_ptz_duration(Duration::from_secs(3)), "PT3S");
+        assert_eq!(format_ptz_duration(Duration::from_secs(45)), "PT45S");
+        assert_eq!(format_ptz_duration(Duration::from_secs(60)), "PT1M");
+        assert_eq!(format_ptz_duration(Duration::from_secs(90)), "PT1M30S");
+        assert_eq!(format_ptz_duration(Duration::from_secs(3600)), "PT1H");
+        assert_eq!(format_ptz_duration(Duration::from_secs(3665)), "PT1H1M5S");
+
+        assert_eq!(parse_ptz_duration("PT5S"), Duration::from_secs(5));
+        assert_eq!(parse_ptz_duration("PT30S"), Duration::from_secs(30));
+        assert_eq!(parse_ptz_duration("PT1M"), Duration::from_secs(60));
+        assert_eq!(parse_ptz_duration("PT1M30S"), Duration::from_secs(90));
+        assert_eq!(parse_ptz_duration("PT1H"), Duration::from_secs(3600));
+        assert_eq!(parse_ptz_duration("PT1H1M5S"), Duration::from_secs(3665));
+        assert_eq!(parse_ptz_duration("P1D"), Duration::from_secs(86_400));
+        assert_eq!(parse_ptz_duration("PT0.5S"), Duration::from_millis(500));
+        assert_eq!(parse_ptz_duration(""), Duration::ZERO);
+        assert_eq!(parse_ptz_duration("garbage"), Duration::ZERO);
+        assert_eq!(parse_ptz_duration("-PT5S"), Duration::ZERO);
+    }
+
+    #[test]
+    fn decodes_preset_tours() {
+        let resp = r#"<GetPresetToursResponse>
+            <PresetTour token="tour-1">
+                <Name>Perimeter</Name>
+                <Status>
+                    <State>Touring</State>
+                    <CurrentTourSpot>
+                        <PresetDetail><PresetToken>preset-2</PresetToken></PresetDetail>
+                    </CurrentTourSpot>
+                </Status>
+                <AutoStart>true</AutoStart>
+                <StartingCondition RandomPresetOrder="true">
+                    <RecurringTime>3</RecurringTime>
+                    <RecurringDuration>PT30S</RecurringDuration>
+                    <Direction>Backward</Direction>
+                </StartingCondition>
+                <TourSpot>
+                    <PresetDetail><PresetToken>preset-1</PresetToken></PresetDetail>
+                    <Speed><PanTilt x="0.5" y="-0.25"/><Zoom x="0.125"/></Speed>
+                    <StayTime>PT5S</StayTime>
+                </TourSpot>
+                <TourSpot>
+                    <PresetDetail>
+                        <PTZPosition><PanTilt x="10" y="20"/><Zoom x="1.5"/></PTZPosition>
+                    </PresetDetail>
+                </TourSpot>
+                <TourSpot>
+                    <PresetDetail><Home>true</Home></PresetDetail>
+                </TourSpot>
+            </PresetTour>
+        </GetPresetToursResponse>"#;
+        let tours = parse_preset_tours(resp).unwrap();
+        assert_eq!(tours.len(), 1);
+        let tour = &tours[0];
+        assert_eq!(tour.token, "tour-1");
+        assert_eq!(tour.name, "Perimeter");
+        assert!(tour.auto_start);
+        assert_eq!(tour.status.state, PRESET_TOUR_STATE_TOURING);
+        assert_eq!(
+            tour.status
+                .current_tour_spot
+                .as_ref()
+                .unwrap()
+                .preset_detail
+                .preset_token,
+            "preset-2"
+        );
+        let cond = &tour.starting_condition;
+        assert_eq!(cond.recurring_time, Some(3));
+        assert_eq!(cond.recurring_duration, Duration::from_secs(30));
+        assert_eq!(cond.direction, PRESET_TOUR_DIRECTION_BACKWARD);
+        assert!(cond.random_preset_order);
+        assert_eq!(tour.tour_spots.len(), 3);
+
+        let spot0 = &tour.tour_spots[0];
+        assert_eq!(spot0.preset_detail.preset_token, "preset-1");
+        let speed = spot0.speed.as_ref().unwrap();
+        let pt = speed.pan_tilt.as_ref().unwrap();
+        assert_eq!((pt.x, pt.y), (0.5, -0.25));
+        assert_eq!(speed.zoom.as_ref().unwrap().x, 0.125);
+        assert_eq!(spot0.stay_time, Duration::from_secs(5));
+
+        let pos = tour.tour_spots[1]
+            .preset_detail
+            .ptz_position
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (
+                pos.pan_tilt.as_ref().unwrap().x,
+                pos.pan_tilt.as_ref().unwrap().y
+            ),
+            (10.0, 20.0)
+        );
+        assert_eq!(pos.zoom.as_ref().unwrap().x, 1.5);
+        assert_eq!(tour.tour_spots[2].preset_detail.home, Some(true));
+    }
+
+    #[test]
+    fn decodes_preset_tour() {
+        let resp = r#"<GetPresetTourResponse>
+            <PresetTour token="tour-1"><Name>Night</Name><Status><State>Idle</State></Status><AutoStart>false</AutoStart><StartingCondition/></PresetTour>
+        </GetPresetTourResponse>"#;
+        let tour = parse_preset_tour(resp).unwrap();
+        assert_eq!(tour.token, "tour-1");
+        assert_eq!(tour.name, "Night");
+        assert_eq!(tour.status.state, PRESET_TOUR_STATE_IDLE);
+    }
+
+    #[test]
+    fn decodes_preset_tour_options() {
+        let resp = r#"<GetPresetTourOptionsResponse>
+            <Options>
+                <AutoStart>true</AutoStart>
+                <StartingCondition>
+                    <RecurringTime><Min>1</Min><Max>5</Max></RecurringTime>
+                    <RecurringDuration><Min>PT10S</Min><Max>PT1M</Max></RecurringDuration>
+                    <Direction>Forward</Direction>
+                    <Direction>Backward</Direction>
+                </StartingCondition>
+                <TourSpot>
+                    <PresetDetail>
+                        <PresetToken>preset-1</PresetToken>
+                        <PresetToken>preset-2</PresetToken>
+                        <Home>true</Home>
+                        <PanTiltPositionSpace>
+                            <URI>http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace</URI>
+                            <XRange><Min>-1</Min><Max>1</Max></XRange>
+                            <YRange><Min>-2</Min><Max>2</Max></YRange>
+                        </PanTiltPositionSpace>
+                        <ZoomPositionSpace>
+                            <URI>http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace</URI>
+                            <XRange><Min>0</Min><Max>1</Max></XRange>
+                        </ZoomPositionSpace>
+                    </PresetDetail>
+                    <StayTime><Min>PT1S</Min><Max>PT10S</Max></StayTime>
+                </TourSpot>
+            </Options>
+        </GetPresetTourOptionsResponse>"#;
+        let opts = parse_preset_tour_options(resp).unwrap();
+        assert!(opts.auto_start);
+        assert_eq!(
+            opts.starting_condition.recurring_time,
+            Some(IntRange { min: 1, max: 5 })
+        );
+        assert_eq!(
+            opts.starting_condition.recurring_duration,
+            Some(DurationRange {
+                min: Duration::from_secs(10),
+                max: Duration::from_secs(60),
+            })
+        );
+        assert_eq!(
+            opts.starting_condition.directions,
+            vec![
+                PRESET_TOUR_DIRECTION_FORWARD,
+                PRESET_TOUR_DIRECTION_BACKWARD
+            ]
+        );
+        let detail = &opts.tour_spot.preset_detail;
+        assert_eq!(detail.preset_tokens, vec!["preset-1", "preset-2"]);
+        assert_eq!(detail.home, Some(true));
+        let pan_tilt_space = detail.pan_tilt_position_space.as_ref().unwrap();
+        assert_eq!(
+            pan_tilt_space.uri,
+            "http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace"
+        );
+        assert_eq!(
+            pan_tilt_space.x_range,
+            Some(FloatRange {
+                min: -1.0,
+                max: 1.0
+            })
+        );
+        assert_eq!(
+            pan_tilt_space.y_range,
+            Some(FloatRange {
+                min: -2.0,
+                max: 2.0
+            })
+        );
+        let zoom_space = detail.zoom_position_space.as_ref().unwrap();
+        assert_eq!(zoom_space.x_range, Some(FloatRange { min: 0.0, max: 1.0 }));
+        assert_eq!(
+            opts.tour_spot.stay_time,
+            Some(DurationRange {
+                min: Duration::from_secs(1),
+                max: Duration::from_secs(10),
+            })
+        );
+    }
+
+    #[test]
+    fn decodes_supported_preset_tour_on_nodes() {
+        let resp = r#"<GetNodesResponse><PTZNode token="n1"><Name>Node</Name><SupportedPTZSpaces/><MaximumNumberOfPresets>8</MaximumNumberOfPresets><HomeSupported>true</HomeSupported><Extension><SupportedPresetTour><MaximumNumberOfPresetTours>2</MaximumNumberOfPresetTours><PTZPresetTourOperation>Start</PTZPresetTourOperation><PTZPresetTourOperation>Stop</PTZPresetTourOperation></SupportedPresetTour></Extension></PTZNode></GetNodesResponse>"#;
+        let nodes = parse_ptz_nodes(resp).unwrap();
+        assert_eq!(nodes.len(), 1);
+        let sup = nodes[0].supported_preset_tour.as_ref().unwrap();
+        assert_eq!(sup.maximum_number_of_preset_tours, 2);
+        assert_eq!(
+            sup.operations,
+            vec![PRESET_TOUR_OPERATION_START, PRESET_TOUR_OPERATION_STOP]
+        );
+        assert_eq!(PRESET_TOUR_OPERATION_RESUME, PRESET_TOUR_OPERATION_START);
+    }
+
+    #[test]
+    fn preset_tour_modify_golden_and_validation() {
+        let tour = PresetTour {
+            token: "tour-1".into(),
+            name: "Night".into(),
+            auto_start: true,
+            starting_condition: PresetTourStartingCondition {
+                recurring_time: Some(2),
+                recurring_duration: Duration::from_secs(45),
+                direction: PRESET_TOUR_DIRECTION_FORWARD.into(),
+                random_preset_order: true,
+            },
+            tour_spots: vec![
+                PresetTourSpot {
+                    preset_detail: PresetTourPresetDetail {
+                        preset_token: "preset-1".into(),
+                        ..Default::default()
+                    },
+                    speed: Some(PtzSpeed {
+                        pan_tilt: Some(Vector2D {
+                            x: 0.5,
+                            y: 0.25,
+                            space: String::new(),
+                        }),
+                        zoom: Some(Vector1D {
+                            x: 0.5,
+                            space: String::new(),
+                        }),
+                    }),
+                    stay_time: Duration::from_secs(3),
+                },
+                PresetTourSpot {
+                    preset_detail: PresetTourPresetDetail {
+                        ptz_position: Some(PtzVector {
+                            pan_tilt: Some(Vector2D {
+                                x: 1.0,
+                                y: 2.0,
+                                space: String::new(),
+                            }),
+                            zoom: None,
+                        }),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                PresetTourSpot {
+                    preset_detail: PresetTourPresetDetail {
+                        home: Some(true),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        assert_eq!(
+            preset_tour_xml(&tour).unwrap(),
+            concat!(
+                "<tptz:PresetTour token=\"tour-1\">",
+                "<tt:Name>Night</tt:Name>",
+                "<tt:Status><tt:State>Idle</tt:State></tt:Status>",
+                "<tt:AutoStart>true</tt:AutoStart>",
+                "<tt:StartingCondition RandomPresetOrder=\"true\">",
+                "<tt:RecurringTime>2</tt:RecurringTime>",
+                "<tt:RecurringDuration>PT45S</tt:RecurringDuration>",
+                "<tt:Direction>Forward</tt:Direction>",
+                "</tt:StartingCondition>",
+                "<tt:TourSpot><tt:PresetDetail><tt:PresetToken>preset-1</tt:PresetToken></tt:PresetDetail>",
+                "<tt:Speed><tt:PanTilt x=\"0.5\" y=\"0.25\"></tt:PanTilt><tt:Zoom x=\"0.5\"></tt:Zoom></tt:Speed>",
+                "<tt:StayTime>PT3S</tt:StayTime></tt:TourSpot>",
+                "<tt:TourSpot><tt:PresetDetail><tt:PTZPosition><tt:PanTilt x=\"1\" y=\"2\"></tt:PanTilt></tt:PTZPosition></tt:PresetDetail></tt:TourSpot>",
+                "<tt:TourSpot><tt:PresetDetail><tt:Home>true</tt:Home></tt:PresetDetail></tt:TourSpot>",
+                "</tptz:PresetTour>"
+            )
+        );
+
+        let empty_token = preset_tour_xml(&PresetTour::default()).unwrap_err();
+        assert!(matches!(empty_token, ClientError::InvalidArgument(_)));
+
+        for detail in [
+            PresetTourPresetDetail::default(),
+            PresetTourPresetDetail {
+                preset_token: "p".into(),
+                home: Some(true),
+                ..Default::default()
+            },
+        ] {
+            let bad = PresetTour {
+                token: "tour-1".into(),
+                tour_spots: vec![PresetTourSpot {
+                    preset_detail: detail,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let err = preset_tour_xml(&bad).unwrap_err();
+            assert!(matches!(err, ClientError::InvalidArgument(_)));
+        }
+    }
+
+    #[tokio::test]
+    async fn preset_tour_invalid_operation_never_reaches_wire() {
+        let client = SoapClient::new("http://127.0.0.1:1/onvif/ptz").unwrap();
+        let err = client
+            .ptz_operate_preset_tour("profile-1", "tour-1", "")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ClientError::InvalidArgument(_)));
     }
 }
