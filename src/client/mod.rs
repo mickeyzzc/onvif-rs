@@ -903,7 +903,12 @@ pub(crate) fn text_content(t: &quick_xml::events::BytesText<'_>) -> String {
 /// Code/Subcode/Reason fields.
 pub(crate) fn find_soap_fault(body: &str) -> Option<ClientError> {
     let mut reader = quick_xml::Reader::from_str(body);
-    reader.config_mut().trim_text(true);
+    // Keep whitespace at the reader level: a Fault Reason can split into
+    // several Text chunks around an entity reference (relay output
+    // &quot;x&quot; not found), and trimming each chunk separately would
+    // eat the spaces around the entity. Each accumulated region is trimmed
+    // as a whole below instead.
+    reader.config_mut().trim_text(false);
 
     let mut stack: Vec<String> = Vec::new();
     let mut buf = Vec::new();
@@ -922,64 +927,95 @@ pub(crate) fn find_soap_fault(body: &str) -> Option<ClientError> {
     let mut lenient_values: Vec<(bool, String)> = Vec::new(); // (inside Subcode, text)
     let mut lenient_reason = String::new();
     let mut subcode_depth: usize = 0; // stack depth of an open Subcode, 0 = none
+                                      // Fault Text nodes can split into alternating Text/GeneralRef events
+                                      // when the reason carries XML entities (e.g. &quot; around tokens from
+                                      // the server's SenderFault messages). Accumulate one region and flush
+                                      // before the next tag so the whole reason survives.
+    let mut text_acc = crate::types::TextAccumulator::new();
 
     loop {
         use quick_xml::events::Event as XmlEvent;
-        match reader.read_event_into(&mut buf) {
-            Ok(XmlEvent::Start(e)) => {
-                let name = local_name(&e);
-                if name == "Fault" {
-                    in_fault = true;
-                } else if in_fault {
-                    let parent = stack.last().map(String::as_str).unwrap_or("");
-                    capture = match (parent, name.as_str()) {
-                        ("Code", "Value") => Some(1),
-                        ("Subcode", "Value") => Some(2),
-                        ("Reason", "Text") => Some(3),
-                        _ => capture.take(),
-                    };
-                }
-                stack.push(name.clone());
-                if in_fault && name == "Subcode" {
-                    subcode_depth = stack.len();
-                }
-            }
+        let event = reader.read_event_into(&mut buf);
+        match event {
             Ok(XmlEvent::Text(t)) => {
-                if in_fault {
-                    let text = text_content(&t);
-                    if capture.is_none() {
-                        let cur = stack.last().map(String::as_str).unwrap_or("");
-                        if cur == "Value" {
-                            lenient_values.push((subcode_depth != 0, text.clone()));
-                        } else if cur == "Text" && lenient_reason.is_empty() {
-                            lenient_reason = text.clone();
+                if let Err(e) = text_acc.push_text(&t) {
+                    return Some(ClientError::Parse(format!("scan fault: {e}")));
+                }
+                buf.clear();
+                continue;
+            }
+            Ok(XmlEvent::GeneralRef(r)) => {
+                if let Err(e) = text_acc.push_ref(&r) {
+                    return Some(ClientError::Parse(format!("scan fault: {e}")));
+                }
+                buf.clear();
+                continue;
+            }
+            other => {
+                match text_acc.flush() {
+                    Some(text) => {
+                        let text = text.trim().to_string();
+                        if in_fault && !text.is_empty() {
+                            if capture.is_none() {
+                                let cur = stack.last().map(String::as_str).unwrap_or("");
+                                if cur == "Value" {
+                                    lenient_values.push((subcode_depth != 0, text.clone()));
+                                } else if cur == "Text" && lenient_reason.is_empty() {
+                                    lenient_reason = text.clone();
+                                }
+                            }
+                            match (
+                                capture,
+                                code.is_empty(),
+                                subcode.is_empty(),
+                                reason.is_empty(),
+                            ) {
+                                (Some(1), true, _, _) => code = text,
+                                (Some(2), _, true, _) => subcode = text,
+                                (Some(3), _, _, true) => reason = text,
+                                _ => {}
+                            }
                         }
                     }
-                    match (
-                        capture,
-                        code.is_empty(),
-                        subcode.is_empty(),
-                        reason.is_empty(),
-                    ) {
-                        (Some(1), true, _, _) => code = text,
-                        (Some(2), _, true, _) => subcode = text,
-                        (Some(3), _, _, true) => reason = text,
-                        _ => {}
+                    None => {
+                        return Some(ClientError::Parse(
+                            "scan fault: unresolvable XML entity".to_string(),
+                        ))
                     }
                 }
-            }
-            Ok(XmlEvent::End(_)) => {
-                if subcode_depth != 0 && stack.len() == subcode_depth {
-                    subcode_depth = 0;
+                match other {
+                    Ok(XmlEvent::Start(e)) => {
+                        let name = local_name(&e);
+                        if name == "Fault" {
+                            in_fault = true;
+                        } else if in_fault {
+                            let parent = stack.last().map(String::as_str).unwrap_or("");
+                            capture = match (parent, name.as_str()) {
+                                ("Code", "Value") => Some(1),
+                                ("Subcode", "Value") => Some(2),
+                                ("Reason", "Text") => Some(3),
+                                _ => capture.take(),
+                            };
+                        }
+                        stack.push(name.clone());
+                        if in_fault && name == "Subcode" {
+                            subcode_depth = stack.len();
+                        }
+                    }
+                    Ok(XmlEvent::End(_)) => {
+                        if subcode_depth != 0 && stack.len() == subcode_depth {
+                            subcode_depth = 0;
+                        }
+                        stack.pop();
+                        if in_fault && stack.is_empty() {
+                            break;
+                        }
+                    }
+                    Ok(XmlEvent::Eof) => break,
+                    Ok(_) => {}
+                    Err(e) => return Some(ClientError::Parse(format!("scan fault: {e}"))),
                 }
-                stack.pop();
-                if in_fault && stack.is_empty() {
-                    break;
-                }
             }
-            Ok(XmlEvent::Eof) => break,
-            Ok(_) => {}
-            Err(e) => return Some(ClientError::Parse(format!("scan fault: {e}"))),
         }
         buf.clear();
     }
@@ -1316,5 +1352,17 @@ mod tests {
         assert_eq!(epoch.unix, 0);
         let leap = UtcStamp::from_components(2000, 2, 29, 12, 34, 56);
         assert_eq!(leap.to_rfc3339(), "2000-02-29T12:34:56Z");
+    }
+
+    #[test]
+    fn fault_reason_accumulates_xml_entities() {
+        let body = "<Fault><Code><Value>soap:Sender</Value></Code><Reason><Text>relay output &quot;relay_1&quot; not found</Text></Reason></Fault>";
+        match find_soap_fault(body).expect("fault") {
+            ClientError::Fault { code, reason, .. } => {
+                assert_eq!(code, "soap:Sender");
+                assert_eq!(reason, "relay output \"relay_1\" not found");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
     }
 }

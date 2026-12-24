@@ -52,6 +52,15 @@ are released out of band.
   half's `tmd:GetServiceCapabilities` query without disturbing the
   device/PTZ/media capabilities.
 
+### Fixed
+
+- **`client`: SOAP fault reasons keep text around XML entities**: fault
+  `Reason/Text` (and lenient `Value`/`Text`) nodes split into multiple
+  reader events around entity references (`&quot;`, `&amp;`, …); only the
+  first chunk was captured, so a reason like `relay output "x" not found`
+  surfaced as `relay output`. Text regions are now accumulated and trimmed
+  as a whole, so the complete reason survives.
+
 ### Changed
 
 - **`client::deviceio`: renamed `set_audio_output_configuration` to
