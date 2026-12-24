@@ -9,6 +9,23 @@ Releases are capability packages: merges accumulate on `main` silently
 and ship with the next tag (merge ≠ release). Only urgent security fixes
 are released out of band.
 
+## [Unreleased]
+
+### Added
+
+- **`client::ptz`: PresetTour client facade (twin of onvif-go #190)**:
+  `ptz_get_preset_tours`, `ptz_get_preset_tour`,
+  `ptz_get_preset_tour_options`, `ptz_create_preset_tour`,
+  `ptz_modify_preset_tour`, `ptz_operate_preset_tour` and
+  `ptz_remove_preset_tour` cover the optional ONVIF PresetTour service so
+  consumers can detect native tour support and drive it (start/stop/pause)
+  instead of orchestrating preset recalls. `PtzNode::supported_preset_tour`
+  exposes the node capability (maximum tours + supported operations);
+  `PRESET_TOUR_OPERATION_RESUME` is a named alias for Start — the schema
+  has no Resume value. The preset-detail choice (`PresetToken` / `Home` /
+  `PTZPosition`) is validated client-side, and `ModifyPresetTour` emits
+  schema-namespaced `tt` children for the full tour configuration.
+
 ## [v0.13.0] — 2026-11-11
 
 ### Fixed
