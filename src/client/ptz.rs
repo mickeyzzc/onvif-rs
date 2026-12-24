@@ -82,6 +82,43 @@ pub struct PtzConfiguration {
     pub pan_tilt_limits_x_range: Option<(f64, f64)>,
     pub pan_tilt_limits_y_range: Option<(f64, f64)>,
     pub zoom_limits_x_range: Option<(f64, f64)>,
+    /// Structured pan/tilt limits (`tt:PanTiltLimits/Range`); populated by
+    /// `GetConfiguration` alongside the flat `*_range` convenience fields
+    /// and written by `SetConfiguration`.
+    pub pan_tilt_limits: Option<PanTiltLimits>,
+    /// Structured zoom limits (`tt:ZoomLimits/Range`).
+    pub zoom_limits: Option<ZoomLimits>,
+}
+
+/// `tt:PanTiltLimits` — a 2D space range.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PanTiltLimits {
+    pub range: Option<Space2DDescription>,
+}
+
+/// `tt:ZoomLimits` — a 1D space range.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ZoomLimits {
+    pub range: Option<Space1DDescription>,
+}
+
+/// Coordinate spaces a device supports (`tt:PTZSpaces`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PtzSpaces {
+    pub absolute_pan_tilt_position_space: Vec<Space2DDescription>,
+    pub absolute_zoom_position_space: Vec<Space1DDescription>,
+    pub relative_pan_tilt_translation_space: Vec<Space2DDescription>,
+    pub relative_zoom_translation_space: Vec<Space1DDescription>,
+    pub continuous_pan_tilt_velocity_space: Vec<Space2DDescription>,
+    pub continuous_zoom_velocity_space: Vec<Space1DDescription>,
+}
+
+/// `GetConfigurationOptions`: the valid spaces and timeout range of a PTZ
+/// configuration.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PtzConfigurationOptions {
+    pub spaces: PtzSpaces,
+    pub ptz_timeout: Duration,
 }
 
 /// One PTZ node (the movement unit a configuration binds to).
@@ -509,6 +546,108 @@ fn preset_tour_xml(tour: &PresetTour) -> Result<String, ClientError> {
     ))
 }
 
+fn float_range_el(tag: &str, range: &Option<FloatRange>) -> String {
+    match range {
+        Some(r) => format!(
+            "<tt:{tag}><Min>{}</Min><Max>{}</Max></tt:{tag}>",
+            r.min, r.max
+        ),
+        None => String::new(),
+    }
+}
+
+fn space2d_limits_xml(space: &Space2DDescription) -> String {
+    format!(
+        "<tt:URI>{}</tt:URI>{}{}",
+        esc(&space.uri),
+        float_range_el("XRange", &space.x_range),
+        float_range_el("YRange", &space.y_range)
+    )
+}
+
+fn space1d_limits_xml(space: &Space1DDescription) -> String {
+    format!(
+        "<tt:URI>{}</tt:URI>{}",
+        esc(&space.uri),
+        float_range_el("XRange", &space.x_range)
+    )
+}
+
+/// `tt:PTZConfiguration` payload of `SetConfiguration` (the Go twin's
+/// `ptzConfigurationOut` — schema-typed `tt:` children, plus the Go
+/// serializer's unprefixed `<Min>`/`<Max>` inside range elements).
+fn ptz_set_configuration_request(config: &PtzConfiguration, force_persistence: bool) -> String {
+    let mut inner = format!(
+        "<tptz:PTZConfiguration token=\"{}\"><tt:Name>{}</tt:Name><tt:UseCount>{}</tt:UseCount>\
+         <tt:NodeToken>{}</tt:NodeToken>",
+        esc(&config.token),
+        esc(&config.name),
+        config.use_count,
+        esc(&config.node_token)
+    );
+    if config.default_ptz_speed.pan_tilt.is_some() || config.default_ptz_speed.zoom.is_some() {
+        inner.push_str(&format!(
+            "<tt:DefaultPTZSpeed>{}</tt:DefaultPTZSpeed>",
+            ptz_vector_children_xml(&config.default_ptz_speed)
+        ));
+    }
+    let timeout = parse_ptz_duration(&config.default_ptz_timeout);
+    if !timeout.is_zero() {
+        inner.push_str(&format!(
+            "<tt:DefaultPTZTimeout>{}</tt:DefaultPTZTimeout>",
+            format_ptz_duration(timeout)
+        ));
+    }
+    let pan_tilt = config
+        .pan_tilt_limits
+        .as_ref()
+        .and_then(|l| l.range.as_ref())
+        .cloned()
+        .or_else(|| {
+            match (
+                &config.pan_tilt_limits_x_range,
+                &config.pan_tilt_limits_y_range,
+            ) {
+                (None, None) => None,
+                (x, y) => Some(Space2DDescription {
+                    uri: String::new(),
+                    x_range: x.map(|(min, max)| FloatRange { min, max }),
+                    y_range: y.map(|(min, max)| FloatRange { min, max }),
+                }),
+            }
+        });
+    if let Some(space) = &pan_tilt {
+        inner.push_str(&format!(
+            "<tt:PanTiltLimits><tt:Range>{}</tt:Range></tt:PanTiltLimits>",
+            space2d_limits_xml(space)
+        ));
+    }
+    let zoom = config
+        .zoom_limits
+        .as_ref()
+        .and_then(|l| l.range.as_ref())
+        .cloned()
+        .or_else(|| {
+            config
+                .zoom_limits_x_range
+                .map(|(min, max)| Space1DDescription {
+                    uri: String::new(),
+                    x_range: Some(FloatRange { min, max }),
+                })
+        });
+    if let Some(space) = &zoom {
+        inner.push_str(&format!(
+            "<tt:ZoomLimits><tt:Range>{}</tt:Range></tt:ZoomLimits>",
+            space1d_limits_xml(space)
+        ));
+    }
+    inner.push_str("</tptz:PTZConfiguration>");
+    format!(
+        "<tptz:SetConfiguration xmlns:tptz=\"{PTZ_NS}\" xmlns:tt=\"{TT_NS}\">{inner}\
+         <tptz:ForcePersistence>{force_persistence}</tptz:ForcePersistence></tptz:SetConfiguration>"
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Operations
 // ---------------------------------------------------------------------------
@@ -873,6 +1012,36 @@ impl SoapClient {
         parse_ptz_configurations_body(&resp, "GetConfigurationsResponse")
     }
 
+    /// The valid coordinate spaces and timeout range for one configuration.
+    pub async fn ptz_get_configuration_options(
+        &self,
+        configuration_token: &str,
+    ) -> Result<PtzConfigurationOptions, ClientError> {
+        let inner = format!(
+            "<tptz:PTZConfigurationToken>{}</tptz:PTZConfigurationToken>",
+            esc(configuration_token)
+        );
+        let resp = self
+            .device_call(&tptz_action_with("GetConfigurationOptions", &inner))
+            .await?;
+        parse_ptz_configuration_options(&resp)
+    }
+
+    /// Push a modified PTZ configuration back to the device;
+    /// `force_persistence` asks the device to keep it across reboots.
+    pub async fn ptz_set_configuration(
+        &self,
+        configuration: &PtzConfiguration,
+        force_persistence: bool,
+    ) -> Result<(), ClientError> {
+        self.device_call(&ptz_set_configuration_request(
+            configuration,
+            force_persistence,
+        ))
+        .await?;
+        Ok(())
+    }
+
     /// The movement node list.
     pub async fn ptz_get_nodes(&self) -> Result<Vec<PtzNode>, ClientError> {
         let resp = self.device_call(&tptz_action("GetNodes")).await?;
@@ -1051,6 +1220,8 @@ fn parse_ptz_configurations_body(
     let mut x_range: Vec<f64> = Vec::new();
     let mut y_range: Vec<f64> = Vec::new();
     let mut in_pan_tilt_limits = false;
+    let mut in_zoom_limits = false;
+    let mut range_uri = String::new();
 
     walk_local(resp, root, |step| match step {
         Step::Start { path, attrs } => {
@@ -1063,8 +1234,14 @@ fn parse_ptz_configurations_body(
                 }
                 "PanTiltLimits" => {
                     in_pan_tilt_limits = true;
+                    range_uri.clear();
                     x_range.clear();
                     y_range.clear();
+                }
+                "ZoomLimits" => {
+                    in_zoom_limits = true;
+                    range_uri.clear();
+                    x_range.clear();
                 }
                 "DefaultPTZSpeed" | "Range" | "XRange" | "YRange" | "Extension" => {}
                 _ => {}
@@ -1124,14 +1301,44 @@ fn parse_ptz_configurations_body(
                         _ => {}
                     }
                 }
+            } else if parent == "Range" && last == "URI" {
+                range_uri = text.to_string();
             } else if parent == "XRange" {
                 x_range.push(xml_float(text));
                 if x_range.len() == 2 {
                     if let Some(cfg) = out.last_mut() {
+                        let xr = (x_range[0], x_range[1]);
                         if in_pan_tilt_limits {
-                            cfg.pan_tilt_limits_x_range = Some((x_range[0], x_range[1]));
-                        } else {
-                            cfg.zoom_limits_x_range = Some((x_range[0], x_range[1]));
+                            cfg.pan_tilt_limits_x_range = Some(xr);
+                            let range = cfg
+                                .pan_tilt_limits
+                                .take()
+                                .and_then(|l| l.range)
+                                .unwrap_or_default();
+                            cfg.pan_tilt_limits = Some(PanTiltLimits {
+                                range: Some(Space2DDescription {
+                                    uri: range_uri.clone(),
+                                    x_range: Some(FloatRange {
+                                        min: xr.0,
+                                        max: xr.1,
+                                    }),
+                                    y_range: range.y_range.or_else(|| {
+                                        cfg.pan_tilt_limits_y_range
+                                            .map(|(min, max)| FloatRange { min, max })
+                                    }),
+                                }),
+                            });
+                        } else if in_zoom_limits {
+                            cfg.zoom_limits_x_range = Some(xr);
+                            cfg.zoom_limits = Some(ZoomLimits {
+                                range: Some(Space1DDescription {
+                                    uri: range_uri.clone(),
+                                    x_range: Some(FloatRange {
+                                        min: xr.0,
+                                        max: xr.1,
+                                    }),
+                                }),
+                            });
                         }
                     }
                     x_range.clear();
@@ -1140,7 +1347,26 @@ fn parse_ptz_configurations_body(
                 y_range.push(xml_float(text));
                 if y_range.len() == 2 {
                     if let Some(cfg) = out.last_mut() {
-                        cfg.pan_tilt_limits_y_range = Some((y_range[0], y_range[1]));
+                        let yr = (y_range[0], y_range[1]);
+                        cfg.pan_tilt_limits_y_range = Some(yr);
+                        let range = cfg
+                            .pan_tilt_limits
+                            .take()
+                            .and_then(|l| l.range)
+                            .unwrap_or_default();
+                        cfg.pan_tilt_limits = Some(PanTiltLimits {
+                            range: Some(Space2DDescription {
+                                uri: range_uri.clone(),
+                                x_range: range.x_range.or_else(|| {
+                                    cfg.pan_tilt_limits_x_range
+                                        .map(|(min, max)| FloatRange { min, max })
+                                }),
+                                y_range: Some(FloatRange {
+                                    min: yr.0,
+                                    max: yr.1,
+                                }),
+                            }),
+                        });
                     }
                     y_range.clear();
                 }
@@ -1148,12 +1374,67 @@ fn parse_ptz_configurations_body(
             Ok(())
         }
         Step::End { path } => {
-            if path.last().map(String::as_str) == Some("PanTiltLimits") {
-                in_pan_tilt_limits = false;
+            match path.last().map(String::as_str) {
+                Some("PanTiltLimits") => in_pan_tilt_limits = false,
+                Some("ZoomLimits") => in_zoom_limits = false,
+                _ => {}
             }
             Ok(())
         }
     })?;
+    Ok(out)
+}
+
+fn parse_ptz_configuration_options(resp: &str) -> Result<PtzConfigurationOptions, ClientError> {
+    let root = parse_xml_tree(resp)?;
+    let response = find_desc(&root, "GetConfigurationOptionsResponse").ok_or_else(|| {
+        ClientError::Parse("no GetConfigurationOptionsResponse in response".into())
+    })?;
+    let Some(options) = response
+        .find("PTZConfigurationOptions")
+        .or_else(|| response.find("Options"))
+    else {
+        return Ok(PtzConfigurationOptions::default());
+    };
+    let mut out = PtzConfigurationOptions {
+        ptz_timeout: options
+            .child_text("PTZTimeout")
+            .map(|t| parse_ptz_duration(&t))
+            .unwrap_or_default(),
+        ..PtzConfigurationOptions::default()
+    };
+    if let Some(spaces) = options.find("Spaces") {
+        out.spaces.absolute_pan_tilt_position_space = spaces
+            .find_all("AbsolutePanTiltPositionSpace")
+            .iter()
+            .map(|e| parse_space2d(e))
+            .collect();
+        out.spaces.absolute_zoom_position_space = spaces
+            .find_all("AbsoluteZoomPositionSpace")
+            .iter()
+            .map(|e| parse_space1d(e))
+            .collect();
+        out.spaces.relative_pan_tilt_translation_space = spaces
+            .find_all("RelativePanTiltTranslationSpace")
+            .iter()
+            .map(|e| parse_space2d(e))
+            .collect();
+        out.spaces.relative_zoom_translation_space = spaces
+            .find_all("RelativeZoomTranslationSpace")
+            .iter()
+            .map(|e| parse_space1d(e))
+            .collect();
+        out.spaces.continuous_pan_tilt_velocity_space = spaces
+            .find_all("ContinuousPanTiltVelocitySpace")
+            .iter()
+            .map(|e| parse_space2d(e))
+            .collect();
+        out.spaces.continuous_zoom_velocity_space = spaces
+            .find_all("ContinuousZoomVelocitySpace")
+            .iter()
+            .map(|e| parse_space1d(e))
+            .collect();
+    }
     Ok(out)
 }
 
@@ -1879,5 +2160,157 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, ClientError::InvalidArgument(_)));
+    }
+
+    #[test]
+    fn ptz_set_configuration_golden() {
+        let config = PtzConfiguration {
+            token: "ptz-1".into(),
+            name: "Main".into(),
+            use_count: 2,
+            node_token: "node-1".into(),
+            default_ptz_speed: PtzSpeed {
+                pan_tilt: Some(Vector2D {
+                    x: 0.5,
+                    y: 0.25,
+                    space: String::new(),
+                }),
+                zoom: None,
+            },
+            default_ptz_timeout: "PT10S".into(),
+            pan_tilt_limits: Some(PanTiltLimits {
+                range: Some(Space2DDescription {
+                    uri: "http://example/pt".into(),
+                    x_range: Some(FloatRange {
+                        min: -180.0,
+                        max: 180.0,
+                    }),
+                    y_range: Some(FloatRange {
+                        min: -90.0,
+                        max: 90.0,
+                    }),
+                }),
+            }),
+            zoom_limits: Some(ZoomLimits {
+                range: Some(Space1DDescription {
+                    uri: "http://example/z".into(),
+                    x_range: Some(FloatRange { min: 0.0, max: 1.0 }),
+                }),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            ptz_set_configuration_request(&config, true),
+            "<tptz:SetConfiguration xmlns:tptz=\"http://www.onvif.org/ver20/ptz/wsdl\" \
+             xmlns:tt=\"http://www.onvif.org/ver10/schema\">\
+             <tptz:PTZConfiguration token=\"ptz-1\"><tt:Name>Main</tt:Name><tt:UseCount>2</tt:UseCount>\
+             <tt:NodeToken>node-1</tt:NodeToken><tt:DefaultPTZSpeed><tt:PanTilt x=\"0.5\" y=\"0.25\"></tt:PanTilt>\
+             </tt:DefaultPTZSpeed><tt:DefaultPTZTimeout>PT10S</tt:DefaultPTZTimeout>\
+             <tt:PanTiltLimits><tt:Range><tt:URI>http://example/pt</tt:URI>\
+             <tt:XRange><Min>-180</Min><Max>180</Max></tt:XRange>\
+             <tt:YRange><Min>-90</Min><Max>90</Max></tt:YRange></tt:Range></tt:PanTiltLimits>\
+             <tt:ZoomLimits><tt:Range><tt:URI>http://example/z</tt:URI>\
+             <tt:XRange><Min>0</Min><Max>1</Max></tt:XRange></tt:Range></tt:ZoomLimits>\
+             </tptz:PTZConfiguration><tptz:ForcePersistence>true</tptz:ForcePersistence>\
+             </tptz:SetConfiguration>"
+        );
+
+        // Flat ranges fall back when the structured limits are unset.
+        let flat = PtzConfiguration {
+            token: "ptz-2".into(),
+            pan_tilt_limits_x_range: Some((-1.0, 1.0)),
+            pan_tilt_limits_y_range: Some((-2.0, 2.0)),
+            zoom_limits_x_range: Some((0.0, 4.0)),
+            ..Default::default()
+        };
+        let xml = ptz_set_configuration_request(&flat, false);
+        assert!(xml.contains("<tt:PanTiltLimits><tt:Range><tt:URI></tt:URI>"));
+        assert!(xml.contains("<tt:YRange><Min>-2</Min><Max>2</Max></tt:YRange>"));
+        assert!(xml.contains("<tt:ZoomLimits><tt:Range><tt:URI></tt:URI>"));
+        assert!(xml.contains("<tptz:ForcePersistence>false</tptz:ForcePersistence>"));
+    }
+
+    #[test]
+    fn decodes_ptz_configuration_options() {
+        let resp = r#"<GetConfigurationOptionsResponse><PTZConfigurationOptions>
+            <Spaces>
+                <AbsolutePanTiltPositionSpace><URI>abs-pt</URI><XRange><Min>-1</Min><Max>1</Max></XRange><YRange><Min>-2</Min><Max>2</Max></YRange></AbsolutePanTiltPositionSpace>
+                <AbsoluteZoomPositionSpace><URI>abs-z</URI><XRange><Min>0</Min><Max>1</Max></XRange></AbsoluteZoomPositionSpace>
+                <RelativePanTiltTranslationSpace><URI>rel-pt</URI><XRange><Min>-0.5</Min><Max>0.5</Max></XRange></RelativePanTiltTranslationSpace>
+                <RelativeZoomTranslationSpace><URI>rel-z</URI><XRange><Min>-1</Min><Max>1</Max></XRange></RelativeZoomTranslationSpace>
+                <ContinuousPanTiltVelocitySpace><URI>cont-pt</URI><XRange><Min>-0.1</Min><Max>0.1</Max></XRange></ContinuousPanTiltVelocitySpace>
+                <ContinuousZoomVelocitySpace><URI>cont-z</URI><XRange><Min>-0.1</Min><Max>0.1</Max></XRange></ContinuousZoomVelocitySpace>
+            </Spaces>
+            <PTZTimeout>PT10S</PTZTimeout>
+        </PTZConfigurationOptions></GetConfigurationOptionsResponse>"#;
+        let opts = parse_ptz_configuration_options(resp).unwrap();
+        assert_eq!(opts.spaces.absolute_pan_tilt_position_space.len(), 1);
+        let space = &opts.spaces.absolute_pan_tilt_position_space[0];
+        assert_eq!(space.uri, "abs-pt");
+        assert_eq!(
+            space.x_range,
+            Some(FloatRange {
+                min: -1.0,
+                max: 1.0
+            })
+        );
+        assert_eq!(
+            space.y_range,
+            Some(FloatRange {
+                min: -2.0,
+                max: 2.0
+            })
+        );
+        assert_eq!(opts.spaces.absolute_zoom_position_space[0].uri, "abs-z");
+        assert_eq!(
+            opts.spaces.relative_pan_tilt_translation_space[0].uri,
+            "rel-pt"
+        );
+        assert_eq!(opts.spaces.relative_zoom_translation_space[0].uri, "rel-z");
+        assert_eq!(
+            opts.spaces.continuous_pan_tilt_velocity_space[0].uri,
+            "cont-pt"
+        );
+        assert_eq!(opts.spaces.continuous_zoom_velocity_space[0].uri, "cont-z");
+        assert_eq!(opts.ptz_timeout, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn decodes_rich_limits_on_configurations() {
+        let resp = r#"<GetConfigurationsResponse>
+            <PTZConfiguration token="ptz-1"><Name>Main</Name><UseCount>3</UseCount><NodeToken>node-1</NodeToken>
+            <PanTiltLimits><Range><URI>http://example/pt</URI><XRange><Min>-180</Min><Max>180</Max></XRange><YRange><Min>-90</Min><Max>90</Max></YRange></Range></PanTiltLimits>
+            <ZoomLimits><Range><URI>http://example/z</URI><XRange><Min>0</Min><Max>4</Max></XRange></Range></ZoomLimits>
+            </PTZConfiguration></GetConfigurationsResponse>"#;
+        let configs = parse_ptz_configurations_body(resp, "GetConfigurationsResponse").unwrap();
+        assert_eq!(configs.len(), 1);
+        let cfg = &configs[0];
+        assert_eq!(cfg.pan_tilt_limits_x_range, Some((-180.0, 180.0)));
+        assert_eq!(cfg.pan_tilt_limits_y_range, Some((-90.0, 90.0)));
+        let pt = cfg
+            .pan_tilt_limits
+            .as_ref()
+            .unwrap()
+            .range
+            .as_ref()
+            .unwrap();
+        assert_eq!(pt.uri, "http://example/pt");
+        assert_eq!(
+            pt.x_range,
+            Some(FloatRange {
+                min: -180.0,
+                max: 180.0
+            })
+        );
+        assert_eq!(
+            pt.y_range,
+            Some(FloatRange {
+                min: -90.0,
+                max: 90.0
+            })
+        );
+        let z = cfg.zoom_limits.as_ref().unwrap().range.as_ref().unwrap();
+        assert_eq!(z.uri, "http://example/z");
+        assert_eq!(z.x_range, Some(FloatRange { min: 0.0, max: 4.0 }));
     }
 }

@@ -42,6 +42,27 @@ use crate::types::{
 /// lock; [`SetVideoEncoderConfigurationHandler`] writes through it.
 pub type SharedMediaConfig = Arc<RwLock<OnvifMediaConfig>>;
 
+/// One on-screen overlay text bound to a video source configuration (the
+/// minimal Text/String OSD closed loop, mirroring onvif-go's provider OSD).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OsdEntry {
+    pub token: String,
+    pub video_source_configuration_token: String,
+    /// `"Text"` for the minimal loop.
+    pub osd_type: String,
+    pub text: String,
+}
+
+/// Shared OSD store behind the media OSD family (Create/Set/Get/Delete).
+pub type SharedOsdStore = Arc<RwLock<Vec<OsdEntry>>>;
+
+/// Construct an empty OSD store (seed it or pass to
+/// [`register_media_actions_with_osd`]).
+#[must_use]
+pub fn new_osd_store() -> SharedOsdStore {
+    Arc::new(RwLock::new(Vec::new()))
+}
+
 /// Read-guard the shared config, tolerating lock poisoning (a panicked
 /// writer's snapshot is still plain data — mirrors `ptz_state`).
 fn read_config(
@@ -1074,6 +1095,284 @@ fn parse_encoder_configuration(body: &str) -> Result<ParsedEncoderConfig, OnvifE
     Ok(result)
 }
 
+#[derive(Debug, Default)]
+struct ParsedOsd {
+    token: Option<String>,
+    configuration_token: Option<String>,
+    video_source_configuration_token: Option<String>,
+    osd_type: Option<String>,
+    text: Option<String>,
+}
+
+/// Parse the tokens/fields of an OSD request (GetOSDs filter, GetOSD /
+/// DeleteOSD token, SetOSD/CreateOSD payload) by local name; entity-aware
+/// text accumulation. Malformed input is a Sender fault.
+fn parse_osd_request(body: &str) -> Result<ParsedOsd, OnvifError> {
+    let mut reader = Reader::from_str(body);
+    reader.config_mut().trim_text(true);
+
+    let mut buf = Vec::new();
+    let mut result = ParsedOsd::default();
+    let mut current_field = String::new();
+    let mut text_acc = TextAccumulator::new();
+
+    loop {
+        let event = reader.read_event_into(&mut buf);
+        match event {
+            Ok(Event::Text(e)) => {
+                text_acc
+                    .push_text(&e)
+                    .map_err(|e| OnvifError::SenderFault(format!("XML text error: {e}")))?;
+            }
+            Ok(Event::GeneralRef(e)) => {
+                text_acc
+                    .push_ref(&e)
+                    .map_err(|e| OnvifError::SenderFault(format!("XML entity error: {e}")))?;
+            }
+            other => {
+                match text_acc.flush() {
+                    Some(text) => {
+                        if !text.is_empty() && !current_field.is_empty() {
+                            match current_field.as_str() {
+                                "OSDToken" => result.token = Some(text),
+                                "ConfigurationToken" => result.configuration_token = Some(text),
+                                "VideoSourceConfigurationToken" => {
+                                    result.video_source_configuration_token = Some(text)
+                                }
+                                "Type" => result.osd_type = Some(text),
+                                "Content" => result.text = Some(text),
+                                _ => {}
+                            }
+                        }
+                    }
+                    None => {
+                        return Err(OnvifError::SenderFault(
+                            "unresolvable XML entity in request".to_string(),
+                        ))
+                    }
+                }
+                match other {
+                    Ok(Event::Start(e)) => {
+                        let name = e.name();
+                        let local = local_name(name.as_ref());
+                        if local == "OSD" && result.token.is_none() {
+                            result.token = attr_local_value(&e, "token");
+                        }
+                        current_field = local.to_string();
+                    }
+                    Ok(Event::Empty(e)) => {
+                        let name = e.name();
+                        let local = local_name(name.as_ref());
+                        if local == "OSD" && result.token.is_none() {
+                            result.token = attr_local_value(&e, "token");
+                        }
+                    }
+                    Ok(Event::End(_)) => current_field.clear(),
+                    Ok(Event::Eof) => break,
+                    Err(e) => return Err(OnvifError::SenderFault(format!("XML parse error: {e}"))),
+                    _ => {}
+                }
+            }
+        }
+        buf.clear();
+    }
+    Ok(result)
+}
+
+fn osd_to_entry(parsed: ParsedOsd) -> OsdEntry {
+    OsdEntry {
+        token: parsed.token.unwrap_or_default(),
+        video_source_configuration_token: parsed
+            .video_source_configuration_token
+            .unwrap_or_default(),
+        osd_type: parsed.osd_type.unwrap_or_default(),
+        text: parsed.text.unwrap_or_default(),
+    }
+}
+
+fn read_osds(store: &RwLock<Vec<OsdEntry>>) -> std::sync::RwLockReadGuard<'_, Vec<OsdEntry>> {
+    store
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn write_osds(store: &RwLock<Vec<OsdEntry>>) -> std::sync::RwLockWriteGuard<'_, Vec<OsdEntry>> {
+    store
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn upsert_osd(store: &RwLock<Vec<OsdEntry>>, mut entry: OsdEntry) -> OsdEntry {
+    let mut osds = write_osds(store);
+    if entry.osd_type.is_empty() {
+        entry.osd_type = "Text".to_string();
+    }
+    if entry.token.is_empty() {
+        let mut next = 1usize;
+        loop {
+            let candidate = format!("osd_{next}");
+            if !osds.iter().any(|o| o.token == candidate) {
+                entry.token = candidate;
+                break;
+            }
+            next += 1;
+        }
+    }
+    if let Some(existing) = osds.iter_mut().find(|o| o.token == entry.token) {
+        *existing = entry.clone();
+    } else {
+        osds.push(entry.clone());
+    }
+    entry
+}
+
+/// Handler for the media OSD family (GetOSDs / GetOSD / SetOSD / CreateOSD /
+/// DeleteOSD / GetOSDOptions) backed by the shared [`SharedOsdStore`].
+pub struct OsdHandler {
+    store: SharedOsdStore,
+    kind: &'static str,
+}
+
+impl OsdHandler {
+    #[must_use]
+    pub fn new(store: SharedOsdStore, kind: &'static str) -> Self {
+        Self { store, kind }
+    }
+}
+
+fn osd_response_root(name: &'static str) -> BytesStart<'static> {
+    let mut el = BytesStart::new(name);
+    el.push_attribute(("xmlns:trt", TRT_NS));
+    el.push_attribute(("xmlns:tt", TT_NS));
+    el
+}
+
+fn write_osd_element(writer: &mut Writer<Vec<u8>>, element: &str, osd: &OsdEntry) {
+    let mut start = BytesStart::new(element.to_string());
+    start.push_attribute(("token", osd.token.as_str()));
+    writer.write_event(Event::Start(start)).unwrap_or_default();
+    write_text_element(
+        writer,
+        "VideoSourceConfigurationToken",
+        &osd.video_source_configuration_token,
+    );
+    write_text_element(writer, "Type", &osd.osd_type);
+    let mut text_string = BytesStart::new("tt:TextString");
+    text_string.push_attribute(("Type", "Plain"));
+    writer
+        .write_event(Event::Start(text_string))
+        .unwrap_or_default();
+    write_text_element(writer, "Content", &osd.text);
+    writer
+        .write_event(Event::End(BytesEnd::new("tt:TextString")))
+        .unwrap_or_default();
+    writer
+        .write_event(Event::End(BytesEnd::new(element.to_string())))
+        .unwrap_or_default();
+}
+
+#[async_trait]
+impl OnvifActionHandler for OsdHandler {
+    async fn handle(&self, body: &str, _request_info: &RequestInfo) -> Result<String, OnvifError> {
+        let parsed = parse_osd_request(body)?;
+        let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
+        match self.kind {
+            "GetOSDs" => {
+                let filter = parsed.configuration_token.unwrap_or_default();
+                let osds = read_osds(&self.store);
+                writer
+                    .write_event(Event::Start(osd_response_root("trt:GetOSDsResponse")))
+                    .unwrap_or_default();
+                for osd in osds
+                    .iter()
+                    .filter(|o| filter.is_empty() || o.video_source_configuration_token == filter)
+                {
+                    write_osd_element(&mut writer, "trt:OSDs", osd);
+                }
+                writer
+                    .write_event(Event::End(BytesEnd::new("trt:GetOSDsResponse")))
+                    .unwrap_or_default();
+            }
+            "GetOSD" => {
+                let token = parsed.token.unwrap_or_default();
+                let found = read_osds(&self.store)
+                    .iter()
+                    .find(|o| o.token == token)
+                    .cloned()
+                    .ok_or_else(|| OnvifError::SenderFault(format!("OSD {token:?} not found")))?;
+                writer
+                    .write_event(Event::Start(osd_response_root("trt:GetOSDResponse")))
+                    .unwrap_or_default();
+                write_osd_element(&mut writer, "trt:OSD", &found);
+                writer
+                    .write_event(Event::End(BytesEnd::new("trt:GetOSDResponse")))
+                    .unwrap_or_default();
+            }
+            "CreateOSD" => {
+                let entry = osd_to_entry(parsed);
+                let created = upsert_osd(&self.store, entry);
+                writer
+                    .write_event(Event::Start(osd_response_root("trt:CreateOSDResponse")))
+                    .unwrap_or_default();
+                write_text_element(&mut writer, "OSDToken", &created.token);
+                let mut osd_el = BytesStart::new("trt:OSD");
+                osd_el.push_attribute(("token", created.token.as_str()));
+                writer.write_event(Event::Empty(osd_el)).unwrap_or_default();
+                writer
+                    .write_event(Event::End(BytesEnd::new("trt:CreateOSDResponse")))
+                    .unwrap_or_default();
+            }
+            "SetOSD" => {
+                let entry = osd_to_entry(parsed);
+                if entry.token.is_empty() {
+                    return Err(OnvifError::SenderFault("OSD \"\" not found".to_string()));
+                }
+                upsert_osd(&self.store, entry);
+                writer
+                    .write_event(Event::Empty(media_response("trt:SetOSDResponse")))
+                    .unwrap_or_default();
+            }
+            "DeleteOSD" => {
+                let token = parsed.token.unwrap_or_default();
+                let removed = {
+                    let mut osds = write_osds(&self.store);
+                    if let Some(pos) = osds.iter().position(|o| o.token == token) {
+                        osds.remove(pos);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if !removed {
+                    return Err(OnvifError::SenderFault(format!("OSD {token:?} not found")));
+                }
+                writer
+                    .write_event(Event::Empty(media_response("trt:DeleteOSDResponse")))
+                    .unwrap_or_default();
+            }
+            "GetOSDOptions" => {
+                writer
+                    .write_event(Event::Start(media_response("trt:GetOSDOptionsResponse")))
+                    .unwrap_or_default();
+                writer
+                    .write_event(Event::Start(BytesStart::new("trt:Options")))
+                    .unwrap_or_default();
+                write_text_element(&mut writer, "MaximumNumberOfOSDs", "8");
+                writer
+                    .write_event(Event::End(BytesEnd::new("trt:Options")))
+                    .unwrap_or_default();
+                writer
+                    .write_event(Event::End(BytesEnd::new("trt:GetOSDOptionsResponse")))
+                    .unwrap_or_default();
+            }
+            _ => return Err(OnvifError::ActionNotSupported(self.kind.to_string())),
+        }
+        let body = String::from_utf8(writer.into_inner())
+            .map_err(|e| OnvifError::Internal(format!("non-UTF-8 output from XML writer: {e}")))?;
+        Ok(serialize_soap_response(&body))
+    }
+}
+
 /// Handler for SetVideoEncoderConfiguration — applies the client's
 /// encoder changes (resolution, rate control, encoding) to the stored
 /// config behind the shared [`SharedMediaConfig`] store, so every
@@ -1284,7 +1583,7 @@ impl OnvifActionHandler for GetMediaServiceCapabilitiesHandler {
         caps.push_attribute(("SnapshotUri", if snapshot_uri { "true" } else { "false" }));
         caps.push_attribute(("Rotation", "false"));
         caps.push_attribute(("VideoSourceMode", "false"));
-        caps.push_attribute(("OSD", "false"));
+        caps.push_attribute(("OSD", "true"));
         caps.push_attribute(("TemporaryOSDText", "false"));
         caps.push_attribute(("EXICompression", "false"));
         writer.write_event(Event::Start(caps)).unwrap_or_default();
@@ -1414,6 +1713,17 @@ pub fn register_media_actions(
     config: SharedMediaConfig,
     keyframe_hook: Option<Arc<dyn Fn() + Send + Sync>>,
 ) {
+    register_media_actions_with_osd(server, config, keyframe_hook, new_osd_store());
+}
+
+/// Like [`register_media_actions`], but backed by a caller-provided
+/// [`SharedOsdStore`] so hosts can seed or observe the OSD loop.
+pub fn register_media_actions_with_osd(
+    server: &mut OnvifServer,
+    config: SharedMediaConfig,
+    keyframe_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    osds: SharedOsdStore,
+) {
     server.register_handler(
         "GetProfiles",
         Box::new(StoreGetProfilesHandler {
@@ -1482,9 +1792,18 @@ pub fn register_media_actions(
         "GetAudioEncoderConfigurations",
         "GetAudioOutputs",
         "GetAudioDecoderConfigurations",
-        "GetOSDs",
     ] {
         server.register_handler(action, Box::new(EmptyMediaSetHandler { action }));
+    }
+    for action in [
+        "GetOSDs",
+        "GetOSD",
+        "SetOSD",
+        "CreateOSD",
+        "DeleteOSD",
+        "GetOSDOptions",
+    ] {
+        server.register_handler(action, Box::new(OsdHandler::new(Arc::clone(&osds), action)));
     }
     server.register_handler(
         "GetServiceCapabilities",
@@ -2504,10 +2823,10 @@ mod tests {
         assert!(result.contains("GetServiceCapabilitiesResponse"));
         assert!(result.contains("<trt:Capabilities"));
         assert!(result.contains(r#"SnapshotUri="true""#));
-        // Honest capability flags: no rotation/OSD/EXI, no multicast;
-        // RTP over TCP (RTSP interleaved) is served.
+        // Honest capability flags: no rotation/EXI, no multicast; OSD
+        // closed loop and RTP over TCP (RTSP interleaved) are served.
         assert!(result.contains(r#"Rotation="false""#));
-        assert!(result.contains(r#"OSD="false""#));
+        assert!(result.contains(r#"OSD="true""#));
         assert!(result.contains("<tt:ProfileCapabilities"));
         assert!(result.contains(r#"MaximumNumberOfProfiles="1""#));
         assert!(result.contains("<tt:StreamingCapabilities"));
@@ -2715,5 +3034,88 @@ mod tests {
         assert!(body.contains("unsupported action"));
 
         handle.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn osd_family_round_trips() {
+        let store = new_osd_store();
+        let info = req_info("10.0.0.1");
+        let create = OsdHandler::new(Arc::clone(&store), "CreateOSD");
+        let get_all = OsdHandler::new(Arc::clone(&store), "GetOSDs");
+        let get_one = OsdHandler::new(Arc::clone(&store), "GetOSD");
+        let set = OsdHandler::new(Arc::clone(&store), "SetOSD");
+        let delete = OsdHandler::new(Arc::clone(&store), "DeleteOSD");
+        let options = OsdHandler::new(Arc::clone(&store), "GetOSDOptions");
+
+        let body = r#"<CreateOSD xmlns="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema">
+            <VideoSourceConfigurationToken>videoSrc0</VideoSourceConfigurationToken>
+            <OSD><tt:Type>Text</tt:Type><tt:TextString><tt:Content>Shop Cam</tt:Content></tt:TextString></OSD>
+        </CreateOSD>"#;
+        let resp = create.handle(body, &info).await.unwrap();
+        assert_well_formed(&resp, "CreateOSD");
+        assert!(resp.contains("<tt:OSDToken>osd_1</tt:OSDToken>"), "{resp}");
+        assert!(resp.contains(r#"<trt:OSD token="osd_1""#), "{resp}");
+
+        let listed = get_all.handle("<GetOSDs/>", &info).await.unwrap();
+        assert!(listed.contains(r#"<trt:OSDs token="osd_1""#), "{listed}");
+        assert!(
+            listed.contains("<tt:Content>Shop Cam</tt:Content>"),
+            "{listed}"
+        );
+        assert!(listed.contains(
+            "<tt:VideoSourceConfigurationToken>videoSrc0</tt:VideoSourceConfigurationToken>"
+        ));
+
+        // Filter by a non-matching source returns no OSD.
+        let filtered = get_all
+            .handle(
+                "<GetOSDs><ConfigurationToken>other</ConfigurationToken></GetOSDs>",
+                &info,
+            )
+            .await
+            .unwrap();
+        assert!(!filtered.contains("osd_1"), "{filtered}");
+
+        let one = get_one
+            .handle("<GetOSD><OSDToken>osd_1</OSDToken></GetOSD>", &info)
+            .await
+            .unwrap();
+        assert!(one.contains(r#"<trt:OSD token="osd_1""#), "{one}");
+        assert!(one.contains("<tt:Content>Shop Cam</tt:Content>"));
+
+        let updated = set
+            .handle(
+                r#"<SetOSD><OSD token="osd_1"><Type>Text</Type><TextString><Content>Updated</Content></TextString></OSD></SetOSD>"#,
+                &info,
+            )
+            .await
+            .unwrap();
+        assert_well_formed(&updated, "SetOSD");
+
+        let one = get_one
+            .handle("<GetOSD><OSDToken>osd_1</OSDToken></GetOSD>", &info)
+            .await
+            .unwrap();
+        assert!(one.contains("<tt:Content>Updated</tt:Content>"), "{one}");
+
+        let deleted = delete
+            .handle("<DeleteOSD><OSDToken>osd_1</OSDToken></DeleteOSD>", &info)
+            .await
+            .unwrap();
+        assert_well_formed(&deleted, "DeleteOSD");
+        assert!(get_one
+            .handle("<GetOSD><OSDToken>osd_1</OSDToken></GetOSD>", &info)
+            .await
+            .is_err());
+        assert!(delete
+            .handle("<DeleteOSD><OSDToken>osd_1</OSDToken></DeleteOSD>", &info)
+            .await
+            .is_err());
+
+        let opts = options.handle("<GetOSDOptions/>", &info).await.unwrap();
+        assert!(
+            opts.contains("<tt:MaximumNumberOfOSDs>8</tt:MaximumNumberOfOSDs>"),
+            "{opts}"
+        );
     }
 }

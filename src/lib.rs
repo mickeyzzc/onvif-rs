@@ -67,6 +67,7 @@ pub mod auth;
 pub mod client;
 pub mod config;
 pub mod device;
+pub mod deviceio;
 pub mod discovery;
 pub mod discovery_listener;
 pub mod events;

@@ -28,6 +28,9 @@ pub const PTZ_SERVICE: &str = "http://www.onvif.org/ver20/ptz/wsdl";
 /// ONVIF Imaging Service WSDL namespace.
 pub const IMAGING_SERVICE: &str = "http://www.onvif.org/ver20/imaging/wsdl";
 
+/// ONVIF DeviceIO Service WSDL namespace.
+pub const DEVICE_IO_SERVICE: &str = "http://www.onvif.org/ver10/deviceIO/wsdl";
+
 /// ONVIF Events Service WSDL namespace (`tev`).
 pub const EVENTS_SERVICE: &str = "http://www.onvif.org/ver10/events/wsdl";
 

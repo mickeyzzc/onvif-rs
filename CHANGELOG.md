@@ -9,6 +9,58 @@ Releases are capability packages: merges accumulate on `main` silently
 and ship with the next tag (merge ≠ release). Only urgent security fixes
 are released out of band.
 
+## [Unreleased]
+
+### Added
+
+- **`client::media`: full ver10 Media write/config family (Go `media`
+  parity)**: profile management (`create_profile`, `delete_profile`,
+  `set_profile`, `get_media_service_capabilities`), configuration
+  attachment (`add_*` / `remove_*` for video/audio source, encoder,
+  output, decoder, metadata, PTZ and video analytics), the `Set*`
+  configuration writes, video-analytics configuration reads/options,
+  OSD CRUD (`create_osd`, `set_osd`, `delete_osd`),
+  `set_video_source_mode`, `set_synchronization_point` and multicast
+  streaming start/stop. Request envelopes are byte-compatible with the
+  Go twin (`trt:`/`tt:` children, `ForcePersistence`, omitempty
+  semantics) and responses decode through the shared local-name tree.
+- **`client::ptz`: configuration options and write**:
+  `ptz_get_configuration_options` (the six coordinate-space lists plus
+  timeout) and `ptz_set_configuration` (schema-namespaced payload;
+  structured `PanTiltLimits`/`ZoomLimits` with the flat range fields as
+  fallback). `PtzConfiguration` gains the structured `pan_tilt_limits` /
+  `zoom_limits` fields, populated by `GetConfiguration`.
+- **`client::imaging`: `imaging_get_options` and
+  `imaging_get_move_options`** — typed imaging option ranges and focus
+  move options (absolute/relative/continuous), the last two remaining
+  Go imaging client operations.
+- **`server::media`: OSD closed loop**
+  (`GetOSDs`/`GetOSD`/`SetOSD`/`CreateOSD`/`DeleteOSD`/`GetOSDOptions`)
+  backed by a shared `SharedOsdStore` (seed/expose via
+  `register_media_actions_with_osd`, or use the new
+  `register_media_actions` default empty store); token generation matches
+  the Go simulator (`osd_1`, `osd_2`, …) and the media capabilities now
+  advertise `OSD="true"`.
+- **`server::deviceio`: DeviceIO alarm I/O service (twin of onvif-go
+  SupportDeviceIO)** — `register_deviceio_actions` serves
+  `GetRelayOutputs`, `SetRelayOutputState`, `GetDigitalInputs` and
+  `GetDeviceIOServiceCapabilities` over a `RelayController` seam, with an
+  in-memory `DeviceIoState` reference implementation (simulator defaults
+  relay_1/relay_2 + di_1). `DeviceServiceHandlers::with_deviceio_support`
+  advertises the deviceIO namespace in `GetServices`; a
+  namespace-routed `GetServiceCapabilities` bridge answers the client
+  half's `tmd:GetServiceCapabilities` query without disturbing the
+  device/PTZ/media capabilities.
+
+### Changed
+
+- **`client::deviceio`: renamed `set_audio_output_configuration` to
+  `set_deviceio_audio_output_configuration`** (wire unchanged) — the
+  Media service now has its own `set_audio_output_configuration`
+  (same WSDL action local name, different service namespace), so the
+  existing method takes the `deviceio_` prefix its sibling getters
+  already use.
+
 ## [v0.13.1] — 2026-12-24
 
 ### Added
