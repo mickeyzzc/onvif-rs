@@ -36,7 +36,7 @@
 ```toml
 [dependencies]
 onvif-device-rs = "0.13"
-# git 替代方式: onvif-device-rs = { git = "https://github.com/mickeyzzc/onvif-rs.git", tag = "v0.13.0" }
+# git 替代方式: onvif-device-rs = { git = "https://github.com/mickeyzzc/onvif-rs.git", tag = "v0.13.1" }
 ```
 
 ```rust,no_run
@@ -183,7 +183,7 @@ MiBee NVR 这类消费方按本地元素名在原始字节流上匹配 SOAP 响�
 
 ## 状态
 
-v0.13.0 —— 接缝（`ImagingParams`、`DeviceConfig`、media 注册）趋于稳定但尚未冻结。在 [Mi-Bee Studio](https://github.com/Mi-Bee-Studio) 每日对 MiBee NVR 生产验证。
+v0.13.1 —— 接缝（`ImagingParams`、`DeviceConfig`、media 注册）趋于稳定但尚未冻结。在 [Mi-Bee Studio](https://github.com/Mi-Bee-Studio) 每日对 MiBee NVR 生产验证。
 
 ## 许可
 

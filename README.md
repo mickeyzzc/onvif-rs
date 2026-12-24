@@ -36,7 +36,7 @@ Extracted from the production implementation in [mibee-eye-raspi-rs](https://git
 ```toml
 [dependencies]
 onvif-device-rs = "0.13"
-# git alternative: onvif-device-rs = { git = "https://github.com/mickeyzzc/onvif-rs.git", tag = "v0.13.0" }
+# git alternative: onvif-device-rs = { git = "https://github.com/mickeyzzc/onvif-rs.git", tag = "v0.13.1" }
 ```
 
 ```rust,no_run
@@ -186,7 +186,7 @@ Cross-library ONVIF conformance vectors (shared with the Go and C siblings) live
 
 ## Status
 
-v0.13.0 — seams (`ImagingParams`, `DeviceConfig`, media registration) are settling but not frozen. Production-tested daily at [Mi-Bee Studio](https://github.com/Mi-Bee-Studio) against the MiBee NVR.
+v0.13.1 — seams (`ImagingParams`, `DeviceConfig`, media registration) are settling but not frozen. Production-tested daily at [Mi-Bee Studio](https://github.com/Mi-Bee-Studio) against the MiBee NVR.
 
 ## License
 
